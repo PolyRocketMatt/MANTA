@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "manta"
+version = "2.0.0"
+description = "Multi-scale Alignment for N-dimensional Transcriptome Assembly"
+readme = "README.md"
+license = {text = "GPLv3"}
+requires-python = ">=3.14"
+authors = [{name = "Matthias Kovacic"}]
+keywords = ["spatial transcriptomics", "registration", "3D reconstruction", "probabilistic models"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: GPLv3 License",
+  "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
+dependencies = ["numpy>=2.4.6", "scipy>=1.16", "scikit-learn>=1.9", "matplotlib>=3.11"]
+
+[project.optional-dependencies]
+torch = ["torch>=2.0"]
+anndata = ["anndata>=0.13"]
+test = ["pytest>=7"]
+all = ["torch>=2.0", "anndata>=0.13", "pytest>=7"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
