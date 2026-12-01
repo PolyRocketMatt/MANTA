@@ -18,7 +18,7 @@ import scipy.sparse as sp
 
 from tqdm import tqdm
 
-from ..backend import get_backend
+from ..backend import get_backend, Backend
 from ..config import PairwiseConfig
 from ..core.bspline import Lattice
 from ..core.graph import median_spacing
@@ -53,16 +53,16 @@ def _n_neighbours(n_source: int, source_area: float, sigma: float, cfg: Pairwise
 def align_non_rigid(
     source_coords: np.ndarray,
     target_coords: np.ndarray,
-    R=None,
-    S=None,
-    pi=None,
-    memberships=None,
+    R: np.ndarray | None = None,
+    S: np.ndarray | None = None,
+    pi: np.ndarray | None = None,
+    memberships: np.ndarray | None =None,
     config: PairwiseConfig | None = None,
     lattice: Lattice | None = None,
     extent: float | None = None,
     spacing: float | None = None,
     callback=None,
-    backend=None,
+    backend: Backend | None =None,
 ) -> NonRigidAlignment:
     """
     Register source cells onto target cells (both after rigid alignment, same physical units).

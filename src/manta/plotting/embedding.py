@@ -23,6 +23,7 @@ def plot_feature(
     vmax: float | None = None, 
     symmetric: bool = False, 
     s: float | None = None, 
+    alpha: float = 1.0,
     max_points: int | None = None,
     colorbar: bool = True
 ) -> Axes:
@@ -51,7 +52,7 @@ def plot_feature(
         m = np.nanpercentile(np.abs(values), 99)
         vmin, vmax = -m, m
     sc = ax.scatter(coords[idx, 0], coords[idx, 1], c=values[idx], cmap=cmap, vmin=vmin, vmax=vmax,
-                    s=s or _marker_size(len(idx)), linewidths=0, rasterized=True)
+                    s=s or _marker_size(len(idx)), alpha=alpha, linewidths=0, rasterized=True)
     _tissue_axes(ax, title)
     if colorbar:
         add_colorbar(sc, ax, label)
