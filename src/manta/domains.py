@@ -49,7 +49,7 @@ def potts_mean_field(
 
 class DomainModel:
     """
-    Pooled Gaussian-Mixutre domains with Potts smoothing and a merge hierarchy.
+    Pooled Gaussian-Mixture domains with Potts smoothing and a merge hierarchy.
     """
     def __init__(
         self,

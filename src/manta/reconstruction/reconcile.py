@@ -1,40 +1,14 @@
 """
 Bidirectional reconstruction: reconcile forward (k -> l) and backward (l -> k) registrations into one 3D stack.
-
-Why a backward pass
-    A pairwise registration is one-sided: the field lives on the source cells, outliers (missing tissue) are only
-    modelled in the target, and the prior pulls the source-side field towards zero. Registering k -> l and l -> k
-    therefore gives two estimates of the same relative deformation whose one-sided biases differ. With only forward
-    pairs, a bias that has the same sign for every pair adds up along the stack and bends (or straightens) the
-    reconstruction: the banana effect. Combining both directions cancels the asymmetric part to first order and the
-    disagreement between the two directions (inverse inconsistency) becomes a per-pair reliability diagnostic.
-
-What it cannot fix
-    A deformation that is smooth along z (a genuine bend, or a slowly accumulating distortion shared by all
-    sections) is not identifiable from section-to-section comparisons alone, in either direction. In the stack
-    model it is attributed to anatomy (smooth in z) and kept; removing it requires an external reference
-    (blockface images, an atlas, fiducials).
-
-How the two directions are combined
-    Both registrations of a section pair are Gaussian summaries (information I, mode theta, prior gradient g,
-    linear term b = I theta + g) of the same unknown v_l - v_k. The backward result constrains v_k - v_l, i.e.
-    -(v_l - v_k), so its mode, prior gradient and linear term change sign and its information stays the same.
-    Because both summaries come from the same two sections, simply multiplying them would count the data twice; the
-    default ``"consensus"`` mode therefore tempers each by 1/2 (a power posterior):
-
-        I_c = (I_f + I_b) / 2,     b_c = (b_f - b_b) / 2,
-        theta_c = ((L_f + L_b) / 2)^-1 b_c   (L = I + Q, posterior precisions),   g_c = b_c - I_c theta_c.
-
-    ``"product"`` uses full weights (treats the two directions as independent; over-confident) and ``"forward"`` /
-    ``"backward"`` keep a single direction (for comparisons). The reconciled constraints go through the usual stack
-    assembly (:func:`assemble`), which separates artefacts (independent across sections) from anatomy (smooth in z).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from joblib import Parallel, delayed
 from typing import Literal
 
 import numpy as np
+
 from scipy.linalg import LinAlgError, cho_factor, cho_solve
 from tqdm.auto import tqdm
 
@@ -42,12 +16,15 @@ from ..config import PairwiseConfig, StackConfig
 from ..core.bspline import Lattice
 from ..core.graph import median_spacing
 from ..registration._common import _stack_theta, _unstack_theta
-from ..registration.pairwise_non_rigid import align_non_rigid
+from ..registration.pairwise_non_rigid import NonRigidAlignment, align_non_rigid
+from ..registration.pairwise_rigid import RigidAlignment, align_rigid
+
 from .stack import StackResult, assemble
 
-__all__ = ["PairConstraint", "register_bidirectional", "reconcile_pairs", "reconstruct_bidirectional"]
 
-ReconcileMode = Literal["consensus", "product", "forward", "backward"]
+__all__ = ["PairConstraint", "align_bidirectional", "reconcile_pairs", "reconstruct_bidirectional"]
+
+ReconciliationMode = Literal["consensus", "product", "forward", "backward"]
 
 
 @dataclass
@@ -97,11 +74,12 @@ def _pair_list(n_sections: int, skip: int, direction: str) -> list[tuple[int, in
     return pairs
 
 
-def register_bidirectional(
-    coords: list,
-    posteriors: list | None = None,
+def align_bidirectional(
+    coords: list[np.ndarray],
+    embeddings: list[np.ndarray],
+    posteriors: list[np.ndarray] | None = None,
     domain_frequencies: np.ndarray | None = None,
-    memberships: list | None = None,
+    memberships: list[np.ndarray] | None = None,
     skip: int = 1,
     config: PairwiseConfig | None = None,
     backend=None,
@@ -117,15 +95,15 @@ def register_bidirectional(
     posteriors : list of (N_k, K) soft domain posteriors (optional), with ``domain_frequencies`` (K,) and the
         hierarchy ``memberships``.
     skip : 0 = adjacent pairs only, 1 = also next-but-one, ...
-    config : :class:`PairwiseConfig` used for all pairs.
+    config : :class:`PairConfig` used for all pairs.
     backend : compute backend for the registrations.
     n_jobs : number of parallel worker processes (joblib); 1 = sequential.
     verbose : show a progress bar.
 
     Returns
     -------
-    forward : {(k, l): NonRigidAlignment} with k < l (source k, target l)
-    backward : {(l, k): NonRigidAlignment} with l > k (source l, target k)
+    forward : {(k, l): PairResult} with k < l (source k, target l)
+    backward : {(l, k): PairResult} with l > k (source l, target k)
     """
     cfg = config or PairwiseConfig()
     n_sections = len(coords)
@@ -135,16 +113,24 @@ def register_bidirectional(
 
     def run(pair):
         source, target = pair
+
+        source_embedding = embeddings[source]
+        target_embedding = embeddings[target]
+
         source_posteriors = posteriors[source] if posteriors is not None else None
         target_posteriors = posteriors[target] if posteriors is not None else None
-        return align_non_rigid(coords[source], coords[target], source_posteriors, target_posteriors,
-                               domain_frequencies, memberships, cfg, lattice=lattice, extent=extent,
+
+        # Rigid Alignment
+        rigid_alignment = align_rigid(coords[source], coords[target], source_embedding, target_embedding, cfg)
+
+        # Non-Rigid Alignment
+        return align_non_rigid(rigid_alignment.source_transformed, coords[target], source_posteriors, target_posteriors,
+                               domain_frequencies, memberships, cfg, lattice=lattice, extent=extent, # type: ignore
                                spacing=spacing, backend=backend)
 
     if n_jobs == 1:
         results = [run(pair) for pair in tqdm(jobs, desc="Registering pairs (both directions)", disable=not verbose)]
     else:
-        from joblib import Parallel, delayed
         results = Parallel(n_jobs=n_jobs)(
             delayed(run)(pair) for pair in tqdm(jobs, desc="Registering pairs (both directions)", disable=not verbose)
         )
@@ -221,7 +207,7 @@ def _combine(forward, backward, weight: float, mode: str) -> PairConstraint:
     )
 
 
-def reconcile_pairs(forward: dict, backward: dict, mode: ReconcileMode = "consensus") -> dict:
+def reconcile_pairs(forward: dict, backward: dict, mode: ReconciliationMode = "consensus") -> dict:
     """
     Merge forward and backward registrations into one constraint per section pair.
 
@@ -258,13 +244,14 @@ def reconcile_pairs(forward: dict, backward: dict, mode: ReconcileMode = "consen
 
 
 def reconstruct_bidirectional(
-    coords: list,
-    z,
-    posteriors: list | None = None,
+    coords: list[np.ndarray],
+    z: np.ndarray,
+    embeddings: list[np.ndarray],
+    posteriors: list[np.ndarray] | None = None,
     domain_frequencies: np.ndarray | None = None,
-    memberships: list | None = None,
+    memberships: list[np.ndarray] | None = None,
     skip: int = 1,
-    mode: ReconcileMode = "consensus",
+    mode: ReconciliationMode = "consensus",
     pair_config: PairwiseConfig | None = None,
     stack_config: StackConfig | None = None,
     backend=None,
@@ -298,8 +285,8 @@ def reconstruct_bidirectional(
 
     # Registrations in both directions (or reuse)
     if pairs is None:
-        forward, backward = register_bidirectional(coords, posteriors, domain_frequencies, memberships, skip,
-                                                   pair_config, backend, n_jobs, verbose)
+        forward, backward = align_bidirectional(coords, embeddings, posteriors, domain_frequencies, 
+                                                memberships, skip, pair_config, backend, n_jobs, verbose)
     else:
         forward, backward = pairs
 

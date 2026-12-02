@@ -44,8 +44,7 @@ from scipy.sparse.linalg import LinearOperator, cg, splu
 
 from ..config import StackConfig
 from ..core.bspline import Lattice
-from ..registration._common import _alpha_from_scale, _stack_theta, _unstack_theta
-from ..registration.result import NonRigidAlignment
+from ..registration._common import _alpha_from_scale, _unstack_theta
 
 
 __all__ = ["assemble", "StackResult", "chain_alignment"]
@@ -161,7 +160,7 @@ def assemble(
     ----------
     slices_coords : list of (N_k, 2) arrays (rigid frame).
     z : (K,) section positions.
-    pairs : dict {(k, l): PairResult} with k < l, all on the same final lattice.
+    pairs : dict {(k, l): NonRigidAlignment} with k < l, all on the same final lattice.
     config : :class:`StackConfig` (defaults if None).
     extent : tissue extent used to scale the priors (default: extent of all sections).
     verbose : print the hyper-parameters after every iteration.
