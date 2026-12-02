@@ -1,7 +1,9 @@
 from ._version import __version__
 
 from .backend import get_backend, set_backend, available_backends
+from .metrics import *
 from .plotting import *
+from .reconstruction import *
 from .registration import align_rigid, align_non_rigid
 
 from .config import PairwiseConfig, StackConfig

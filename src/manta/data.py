@@ -58,4 +58,4 @@ class Slice:
         X = adata.layers[layer] if layer is not None else adata.X
         if z is None:
             z = float(adata.obs[z_key].iloc[0]) if z_key is not None else 0.0
-        return cls(coords=coords, X=X, z=float(z), name=name or str(adata.obs_names[0]))
+        return cls(coords=coords, X=X, z=float(z), name=name or str(adata.obs_names[0])) # type: ignore

@@ -129,7 +129,7 @@ class JointRepresentation:
         nmf = np.empty((n_cells, self.nmf_dictionary.shape[0]), dtype=dtype)
 
         starts = range(0, n_cells, chunk_size)
-        for start in tqdm(starts, desc=desc, disable=not verbose  or len(starts) < 2, leave=False):
+        for start in tqdm(starts, desc=desc, disable=not verbose or len(starts) < 2):
             rows = slice(start, min(n_cells, start + chunk_size))
             if is_sparse:
                 pca_chunk, nmf_chunk = self._transform_sparse(X[rows], nnls_iter)
@@ -187,7 +187,7 @@ def fit_joint_representation(
     # Proportional subsample of every section for fitting
     frac = min(1.0, max_fit_cells / total)
     parts = []
-    for s in tqdm(slices, desc="Subsampling sections", disable=not verbose, leave=False):
+    for s in tqdm(slices, desc="Subsampling sections"):
         n_take = max(1, int(round(frac * s.n_cells)))
         idx = rng.choice(s.n_cells, n_take, replace=False)
         

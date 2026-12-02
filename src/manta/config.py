@@ -46,6 +46,18 @@ class PairwiseConfig:
     image_outer: int = 3                # alternative there <-> (tau^2)
     image_dof: float = 4.0              # student-t pixel noise (robust to missing tisue); None = Gaussian
 
+    # Stage A - Toggles for hard inputs
+    rotation_search: bool = False       # exhaustive rotation search before the affine stage
+    rotation_range: float = 90.0        # scanned angles [-range; +range] degrees
+    rotation_step: float = 1.0          # angular step of the scan (degrees)
+    prior_on_residual: bool | None = None   # centre the priors on the global map
+    overlap_mask: bool = False          # image likelihood only inside the region imaged in both sections
+    overlap_dilation: float = 2.0       # dilation of the overlap mask (blur widths)
+    auto_deformation_scale: tuple | None = None # candidate deformation scales chosen by held-out likelihood
+    auto_holdout: float = 0.1           # fraction of target blocks (or cells) held out
+    auto_holdout_block: float | None = 0.08 # block size (as fraction of extent); None = random cells
+    auto_seed: int = 0
+
     # Stage B - Point likelihood
     point_mode: str = "auto"            # "auto": keep stage B only if it does not degrade finest image fit
     point_gate_tol: float = 0.10        # tolerated relative increase of the image data term
@@ -97,6 +109,9 @@ class StackConfig:
     anatomy_spatial: float = 0.1        # spatial smoothness of anatomy relative to beta
     pair_dof: float = 4.0               # nu_pof the robust pair weights
     robust: bool = True
+    auto_scales: bool = False           # REFINEMENT: artefact scale from the second differences of adjacent pair fields
+    calibrate: bool = False             # REFINEMENT: inflate posterior samples by the pair-misfit dispersion
+    solver: str = "lu"                  # REFINEMENT: "cg" = preconditioned conjugate gradients (memory-light)
     info_tol: float = 1e-3              # drop information entries below info_tol * max|diag|
     learn: bool = True
     seed: int = 42

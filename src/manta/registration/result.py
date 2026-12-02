@@ -66,6 +66,8 @@ class NonRigidAlignment:
     history_image: list = field(default_factory=list)
     history_point: list = field(default_factory=list)
 
+    selection: dict | None = None   # filled when a parameter was selected automatically
+
     @property
     def theta_stacked(self) -> np.ndarray:
         return _stack_theta(self.post_theta)
