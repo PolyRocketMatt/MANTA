@@ -198,7 +198,7 @@ def fit_joint_representation(
         parts.append(E)
     
     E = np.concatenate(parts, axis=0)
-    log(f"fitting on {len(E):,} of {total:,} cells x {E.shape[1]:,} genes")
+    log(f"Fitting on {len(E):,} of {total:,} cells x {E.shape[1]:,} genes")
 
     # Pooled gene statistics
     mean = E.mean(0)
@@ -235,7 +235,7 @@ def fit_joint_representation(
     embeddings = [
         model.transform(s.X, chunk_size=chunk_size, dtype=dtype, nnls_iter=nnls_iter, verbose=verbose,
                         desc=f"Embedding slice {k+1}/{len(slices)}")
-        for k, s in enumerate(tqdm(slices, desc="Embedding slices", disable=not verbose, leave=False))
+        for k, s in enumerate(tqdm(slices, desc="Embedding slices", disable=not verbose))
     ]
     
     return model, embeddings
