@@ -1,7 +1,9 @@
 .pytest_cache/
 .vscode/
 .venv/
+.ipynb_checkpoints/
 
 __pycache__/
 
 manta.egg-info/
+notebooks/figures/
