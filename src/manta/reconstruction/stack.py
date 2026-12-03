@@ -112,6 +112,77 @@ def _z_stencils(z: np.ndarray):
     return np.asarray(rows), np.asarray(weights)
 
 
+def coarsen_pairs(pairs: dict, max_points: int = 400) -> dict:
+    """
+    Express pair constraints on a coarser lattice (exact restriction; no re-registration needed).
+
+    The stack precision grows with (number of sections) x (2 P) and its sparse factorisation super-linearly, so
+    large stacks are assembled much faster on a coarser posterior lattice. Every lattice obtained by refinement
+    contains its coarser parent exactly: a coarse field c is the fine field R c (R = knot insertion). Restricting
+    the Gaussian pair constraint to that subspace gives, exactly,
+
+        I_c = R^T I R,    b_c = R^T (I theta + g),
+
+    with the mode theta_c (least-squares projection of theta) and g_c = b_c - I_c theta_c. The lattice is
+    coarsened until it has at most ``max_points`` control points (or cannot be coarsened further).
+
+    Parameters
+    ----------
+    pairs : dict {(k, l): PairResult or PairConstraint}
+        All on the same posterior lattice (as required by :func:`assemble`).
+    max_points : int
+        Largest number of control points of the coarse lattice.
+
+    Returns
+    -------
+    dict {(k, l): PairConstraint}
+    """
+    from .reconcile import PairConstraint
+
+    fine = next(iter(pairs.values())).post_lattice
+    refinement = sp.identity(fine.P, format="csr")
+    coarse = fine
+    while coarse.P > max_points and coarse.shape[0] % 2 == 1 and coarse.shape[1] % 2 == 1 and min(coarse.shape) > 7:
+        parent = Lattice(coarse.origin.copy(), 2.0 * coarse.h, ((coarse.shape[0] + 1) // 2, (coarse.shape[1] + 1) // 2))
+        refinement = refinement @ _refinement_matrix(parent)
+        coarse = parent
+    if coarse is fine:
+        return pairs
+
+    restriction = sp.block_diag([refinement, refinement]).tocsr()          # stacked (x, y) ordering
+    gram = (refinement.T @ refinement).toarray()    # type: ignore
+    coarsened = {}
+    for pair, result in pairs.items():
+        info, theta = np.asarray(result.info), result.theta_stacked
+        info_coarse = np.asarray(restriction.T @ (restriction.T @ info).T)
+        info_coarse = 0.5 * (info_coarse + info_coarse.T)
+        linear = restriction.T @ (info @ theta + result.prior_grad)
+        theta_coarse = np.concatenate([np.linalg.solve(gram, refinement.T @ component)
+                                       for component in (theta[:fine.P], theta[fine.P:])])
+        coarsened[pair] = PairConstraint(
+            post_lattice=coarse, post_theta=_unstack_theta(theta_coarse), info=info_coarse,
+            prior_grad=linear - info_coarse @ theta_coarse, dof=float(min(result.dof, 2 * coarse.P)),
+            mode=getattr(result, "mode", "coarsened"),
+            inverse_consistency_um=getattr(result, "inverse_consistency_um", float("nan")),
+        )
+    return coarsened
+
+
+def _refinement_matrix(lattice: Lattice) -> sp.csr_matrix:
+    """(P_fine, P) matrix of the exact knot insertion lattice -> lattice.refined()."""
+    columns = []
+    for start in range(0, lattice.P, 2):
+        theta = np.zeros((lattice.P, 2))
+        theta[start, 0] = 1.0
+        if start + 1 < lattice.P:
+            theta[start + 1, 1] = 1.0
+        _, fine_theta = lattice.refine_theta(theta)
+        columns.append(fine_theta[:, 0])
+        if start + 1 < lattice.P:
+            columns.append(fine_theta[:, 1])
+    return sp.csr_matrix(np.stack(columns, 1))
+
+
 def _cg_solver(system):
     """Solver function for the SPD stack precision using Jacobi-preconditioned conjugate gradients."""
     diagonal = system.diagonal()
@@ -144,6 +215,17 @@ def _artefact_scale_from_pairs(slices_coords: list, pairs: dict, lattice: Lattic
             second_difference = basis @ (pairs[(k + 1, k + 2)].post_theta - pairs[(k, k + 1)].post_theta)
             estimates.append(float(np.sqrt((second_difference ** 2).sum(1).mean() / 2.0) / np.sqrt(6.0)))
     return float(np.median(estimates)) if estimates else None
+
+
+def assemble_simple(
+    slices_coords: list[np.ndarray],
+    z: np.ndarray,
+    pairs: dict,
+    config: StackConfig | None = None,
+    extent: float | None = None,
+    verbose: bool = False
+) -> StackResult:
+    raise NotImplementedError("simple assembly is not yet supported")
 
 
 def assemble(
@@ -308,7 +390,6 @@ def assemble(
         return perturbation
 
     for iteration in tqdm(range(cfg.n_iter), desc="Stacking", disable=not verbose):
-
         # Posterior mean and samples
         system, rhs = build_system()
         if cfg.solver == "cg":
