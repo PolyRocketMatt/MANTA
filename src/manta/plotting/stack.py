@@ -62,6 +62,12 @@ def plot_stack_3d(
     ax.set_xlabel("x"); ax.set_ylabel("z (cutting axis)"); ax.set_zlabel("y") # type: ignore
     if title:
         ax.set_title(title)
+
+    ax.set_box_aspect((
+        np.ptp(P[:, 0]),
+        np.ptp(P[:, 2]),
+        np.ptp(P[:, 1]),
+    )) # type: ignore
     return ax
 
 
