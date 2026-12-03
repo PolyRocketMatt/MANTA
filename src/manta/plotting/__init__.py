@@ -13,5 +13,5 @@ from .diagnostics import (
 from .displacement import plot_displacement_heatmap, plot_displacement_quiver, plot_displacement_sd, plot_jacobian
 from .domains import domain_legend, plot_domain_hierarchy, plot_domain_posterior, plot_domains
 from .embedding import plot_embedding_components, plot_feature
-from .stack import plot_pair_weights, plot_section_errors, plot_stack_3d, plot_trajectories
+from .stack import animate_stack, plot_pair_weights, plot_section_errors, plot_stack_3d, plot_trajectories
 from .summary import plot_summary

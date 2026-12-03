@@ -41,6 +41,7 @@ import numpy as np
 import scipy.sparse as sp
 
 from scipy.sparse.linalg import LinearOperator, cg, splu
+from tqdm import tqdm
 
 from ..config import StackConfig
 from ..core.bspline import Lattice
