@@ -7,19 +7,19 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..backend import get_backend
-from ..config import PairwiseConfig, StackConfig
+from ..config import RepresentationConfig, DomainConfig, PairwiseConfig, StackConfig, config_to_dict
 from ..core.bspline import Lattice
 from ..core.graph import median_spacing
 from ..metrics.stack_metrics import correction_smoothness, loso_divergence
 from ..data import Slice
 from ..domains import DomainModel
-from ..preprocessing import JointRepresentation, fit_joint_representation
+from ..preprocessing import JointRepresentation, center, fit_joint_representation
 from ..registration import RigidAlignment, NonRigidAlignment, align_rigid, align_non_rigid
 
 from .reconcile import reconcile_pairs, align_bidirectional
 from .stack import StackResult, assemble, chain_alignment
 
-__all__ = ["Reconstruction", "reconstruct", "rigid_synchronisation"]
+__all__ = ["Reconstruction", "reconstruct"]
 
 
 @dataclass
@@ -98,49 +98,26 @@ def _common_frame(slices, pair_config: PairwiseConfig):
 
 def prepare(
     slices: list[Slice], 
-    n_pcs: int = 30, 
-    n_nmf: int = 12, 
-    domain_kwargs: dict | None = None,
-    normalized_input: bool = False, 
-    seed: int = 0
+    representation_config: RepresentationConfig,
+    domain_config: DomainConfig
 ) -> tuple:
-    """Joint representation and shared domains."""
-    rep, emb = fit_joint_representation(slices, n_pcs=n_pcs, n_nmf=n_nmf, normalized_input=normalized_input,
-                                        seed=seed)
-    dm = DomainModel(seed=seed, **(domain_kwargs or {})).fit(slices, emb)
+    """Centering, joint representation and shared domains."""
+    center(slices)
+    rep, emb = fit_joint_representation(slices, **(config_to_dict(representation_config)))
+    dm = DomainModel(**(config_to_dict(domain_config))).fit(slices, emb)
     return rep, emb, dm
-
-
-def align_pair_non_rigid(
-    source: Slice, 
-    target: Slice, 
-    pair_config: PairwiseConfig | None = None, 
-    domain_kwargs=None,
-    seed: int = 0, 
-    callback=None, 
-    normalized_input: bool = False, 
-    backend=None
-):
-    """Pairwise registration. Returns (PairResult, DomainModel)."""
-    cfg = pair_config or PairwiseConfig()
-    rep, emb, dm = prepare([source, target], domain_kwargs=domain_kwargs, normalized_input=normalized_input, seed=seed)
-    mem = [dm.membership(l) for l in dm.levels]
-    res = align_non_rigid(source.coords, target.coords, dm.posteriors(0), dm.posteriors(1), dm.prior(), mem, cfg, # type: ignore
-                          callback=callback, backend=backend)
-    return res, dm
 
 
 def reconstruct(
     slices: list[Slice],
     z: np.ndarray | None = None,
     skip: int = 1,
+    representation_config: RepresentationConfig | None = None,
+    domain_config: DomainConfig | None = None,
     pair_config: PairwiseConfig | None = None,
     stack_config: StackConfig | None = None,
-    domain_kwargs: dict | None = None,
     refine_domains: bool = True,
-    seed: int = 0,
     verbose: bool = False,
-    normalized_input: bool = False,
     backend=None,
     bidirectional: bool = False,
     reconciliation_mode: str = "consensus",
@@ -176,6 +153,8 @@ def reconstruct(
     Reconstruction
     """
     t_start = time.time()
+    r_cfg = representation_config or RepresentationConfig()
+    d_cfg = domain_config or DomainConfig()
     cfg = pair_config or PairwiseConfig()
     n_sections = len(slices)
 
@@ -185,8 +164,7 @@ def reconstruct(
         raise ValueError("sections must be ordered with strictly increasing z (sort the slices by z first)")
 
     # Representation and shared domains
-    representation, embeddings, domains = prepare(slices, domain_kwargs=domain_kwargs, 
-                                                  normalized_input=normalized_input, seed=seed)
+    representation, embeddings, domains = prepare(slices, r_cfg, d_cfg)
     t_prepared = time.time()
     memberships = [domains.membership(level) for level in domains.levels]
     posteriors = [domains.posteriors(k) for k in range(n_sections)]
@@ -216,7 +194,7 @@ def reconstruct(
                 # Non-Rigid Alignment
                 pairs[(k, l)] = align_non_rigid(rigid_alignment.source_transformed, coords[l], posteriors[k], posteriors[l], 
                                                 domains.prior(), memberships, cfg, lattice=lattice, extent=extent, # type: ignore
-                                                spacing=spacing, backend=backend)
+                                                transform=None, spacing=spacing, backend=backend)
                 if verbose:
                     p = pairs[(k, l)]
                     print(f"Pair {k}->{l}: score {p.score:.2f} sigma {np.sqrt(p.sigma2):.1f} w {p.w:.3f}")

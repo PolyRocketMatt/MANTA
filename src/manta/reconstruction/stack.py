@@ -306,7 +306,7 @@ def assemble(
         perturbation[n_total:] += artefact_noise - anatomy_noise
         return perturbation
 
-    for iteration in range(cfg.n_iter):
+    for iteration in tqdm(range(cfg.n_iter), desc="Stacking", disable=not verbose):
 
         # Posterior mean and samples
         system, rhs = build_system()
@@ -360,12 +360,10 @@ def assemble(
                  eta_mean=float(np.mean(anatomy_precision)), tau_min=float(min(pair_weights.values())),
                  tau_mean=float(np.mean(list(pair_weights.values()))))
         )
-        if verbose:
-            print("stack", history[-1])
 
     # Posterior means of u and M per section
-    artefact_mean = mean[n_total:].reshape(n_sections, n_params)
-    total_mean = mean[:n_total].reshape(n_sections, n_params)
+    artefact_mean = mean[n_total:].reshape(n_sections, n_params) # type: ignore
+    total_mean = mean[:n_total].reshape(n_sections, n_params) # type: ignore
 
     # Calibration: inflate the sample spread by the median pair-misfit dispersion (never deflate)
     dispersion = 1.0
@@ -373,19 +371,19 @@ def assemble(
         ratios = []
         for (k, l), result in pairs.items():
             misfits = []
-            for s in range(len(total_samples)):
-                delta = total_samples[s, l] - total_samples[s, k] - result.theta_stacked
+            for s in range(len(total_samples)): # type: ignore
+                delta = total_samples[s, l] - total_samples[s, k] - result.theta_stacked # type: ignore
                 misfits.append(float(delta @ (result.info @ delta) - 2 * delta @ result.prior_grad))
             ratios.append(max(np.mean(misfits), 0.0) / max(result.dof, 1e-9))
         dispersion = float(max(1.0, np.median(ratios)))
-        artefact_samples = artefact_mean[None] + np.sqrt(dispersion) * (artefact_samples - artefact_mean[None])
+        artefact_samples = artefact_mean[None] + np.sqrt(dispersion) * (artefact_samples - artefact_mean[None]) # type: ignore
 
     return StackResult(
         lattice=lattice,
         z=z,
         u=np.stack([_unstack_theta(x) for x in artefact_mean]),
         M=np.stack([_unstack_theta(x) for x in total_mean - artefact_mean]),
-        u_samples=np.stack([[_unstack_theta(x) for x in sample] for sample in artefact_samples]),
+        u_samples=np.stack([[_unstack_theta(x) for x in sample] for sample in artefact_samples]), # type: ignore
         tau=pair_weights,
         beta=float(artefact_precision),
         eta=anatomy_precision,

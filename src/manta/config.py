@@ -2,10 +2,45 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from typing import Optional
+from typing import Literal, Optional
+
+import numpy as np
 
 
-__all__ = ["PairwiseConfig", "StackConfig", "config_to_dict"]
+__all__ = ["RepresentationConfig", "DomainConfig", "PairwiseConfig", "StackConfig", "config_to_dict"]
+
+
+@dataclass
+class RepresentationConfig:
+    """Parameters of :func:`manta.fit_joint_representation`."""
+    n_pcs: int = 30
+    n_nmf: int = 12
+    max_fit_cells: int = 50_000
+    normalized_input: bool = False
+    target_sum: float = 1e4
+    nmf_solver: Literal["sklearn", "online"] = "online"
+    nmf_kwargs: dict | None = None
+    nmf_max_iter: int = 400
+    nmf_tolerance: float = 1e-4
+    chunk_size: int = 100_000
+    dtype=np.float64
+    nnls_iter: int = 200
+
+
+@dataclass
+class DomainConfig:
+    """Parameters of :func:`manta.DomainModel`."""
+    n_domains: int = 16
+    levels: tuple[int,...] = (4, 8)
+    beta: float = 1.0
+    n_iter: int = 5
+    n_features: int = 20
+    n_diffusion: int = 2
+    k_graph: int = 10
+    balanced: bool = False
+    max_fit_cells: int = 50_000
+
+    seed: int = 42
 
 
 @dataclass
@@ -45,6 +80,9 @@ class PairwiseConfig:
     image_max_iter: int = 100           
     image_outer: int = 3                # alternative there <-> (tau^2)
     image_dof: float = 4.0              # student-t pixel noise (robust to missing tisue); None = Gaussian
+
+    # (TEST - Making stage A faster)
+    image_precondition: str | None = "level"
 
     # Stage A - Toggles for hard inputs
     rotation_search: bool = False       # exhaustive rotation search before the affine stage
@@ -114,6 +152,7 @@ class StackConfig:
     solver: str = "lu"                  # REFINEMENT: "cg" = preconditioned conjugate gradients (memory-light)
     info_tol: float = 1e-3              # drop information entries below info_tol * max|diag|
     learn: bool = True
+
     seed: int = 42
 
 

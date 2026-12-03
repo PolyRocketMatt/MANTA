@@ -140,6 +140,13 @@ class JointRepresentation:
         return pca, nmf
 
 
+def center(slices: list[Slice], verbose: bool = True) -> None:
+    for slice in tqdm(slices, desc="Centering", disable=not verbose, leave=True):
+        coords = slice.coords
+        centered = coords - coords.mean(axis=0)
+        slice.coords = centered
+
+
 def fit_joint_representation(
     slices: list[Slice],
     n_pcs: int = 30,
@@ -198,7 +205,7 @@ def fit_joint_representation(
         parts.append(E)
     
     E = np.concatenate(parts, axis=0)
-    log(f"Fitting on {len(E):,} of {total:,} cells x {E.shape[1]:,} genes")
+    log(f"  Fitting on {len(E):,} of {total:,} cells x {E.shape[1]:,} genes")
 
     # Pooled gene statistics
     mean = E.mean(0)
@@ -208,7 +215,7 @@ def fit_joint_representation(
     # PCA
     Z = np.clip((E - mean) / sd, -10, 10)
     n_pcs = int(min(n_pcs, Z.shape[-1] - 1, Z.shape[0] - 1))
-    log(f"Performing PCA (randomised SVD)")
+    log(f"  Performing PCA (randomised SVD)")
     U, S, Vt = randomized_svd(Z, n_components=n_pcs, random_state=seed)
 
     # sign convention - largest absolute loading positive (deterministic output)
@@ -217,8 +224,7 @@ def fit_joint_representation(
 
     # NMF (optionally on a smaller subsample)
     E_nonneg = np.clip(E, 0, None)
-    log(f"Performing NMF")
-    log(f"    Using {nmf_solver} solver")
+    log(f"  Performing NMF (solver={nmf_solver})")
     if nmf_solver == "sklearn":
         nmf = NMF(n_components=n_nmf, init="nndsvda", max_iter=nmf_max_iter, tol=nmf_tolerance, random_state=seed)
         W = nmf.fit_transform(E_nonneg)

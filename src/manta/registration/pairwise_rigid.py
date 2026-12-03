@@ -5,6 +5,8 @@ from typing import Any, Optional
 
 import numpy as np
 
+from tqdm import tqdm
+
 from .result import RigidAlignment
 from ..config import PairwiseConfig
 from ..data import Slice
@@ -219,13 +221,14 @@ def _ransac(
 
 
 def align_rigid(
-    source: Slice,
-    target: Slice,
+    source: np.ndarray,
+    target: np.ndarray,
     source_embedding: np.ndarray,
     target_embedding: np.ndarray,
-    cfg: PairwiseConfig
+    cfg: PairwiseConfig,
+    verbose: bool = True
 ) -> RigidAlignment:
-    d: int = int(np.asarray(source.coords.shape[1]))
+    d: int = int(np.asarray(source.shape[1]))
     R_total = np.eye(d)
     t_total = np.zeros(d)
     s_total = 1.0
@@ -233,13 +236,13 @@ def align_rigid(
     history: list[dict[str, Any]] = []
     last_inlier_pair = None
 
-    for bin_size in sorted(cfg.scales, reverse=True):
+    for bin_size in tqdm(sorted(cfg.scales, reverse=True), desc="Rigid alignment", disable=not verbose):
         # Apply current transform
-        src_transformed = _apply_transform(source.coords.copy(), R_total, t_total, s_total)
+        src_transformed = _apply_transform(source.copy(), R_total, t_total, s_total)
 
         # Voxelize (transformed) source/target
         s_agg = _aggregate(src_transformed, source_embedding, bin_size, cfg)
-        t_agg = _aggregate(target.coords, target_embedding, bin_size, cfg)
+        t_agg = _aggregate(target, target_embedding, bin_size, cfg)
 
         # Match
         src_idx, tgt_idx, sims = _match_voxels(s_agg["X"], t_agg["X"], cfg)
@@ -300,9 +303,8 @@ def align_rigid(
             }
         )
 
-    original_pts = source.coords.copy()
-    aligned_pts = _apply_transform(source.coords, R_total, t_total, s_total)
-    source.coords = aligned_pts
+    original_pts = source.copy()
+    aligned_pts = _apply_transform(source, R_total, t_total, s_total)
 
     return RigidAlignment(
         R=R_total,

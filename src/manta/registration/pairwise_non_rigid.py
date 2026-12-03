@@ -53,8 +53,10 @@ def align_non_rigid(
     lattice: Lattice | None = None,
     extent: float | None = None,
     spacing: float | None = None,
+    transform=None,
     callback=None,
-    backend: Backend | None =None,
+    backend: Backend | None = None,
+    verbose: bool = True
 ) -> NonRigidAlignment:
     """
     Register source cells onto target cells (both after rigid alignment, same physical units).
@@ -70,6 +72,7 @@ def align_non_rigid(
     extent      : tissue extent used to scale the priors and the schedule (default: extent of the two slices).
     spacing     : cell spacing used by the schedule (default: median nearest-neighbour distance of the source);
                   pass a common value for all pairs of a stack so that all pairs use the same lattices.
+    transform   : (A, t), optional transform from rigid alignment.
     callback    : optional f(stage, step, lattice, theta) called after every update (diagnostics).
     backend     : None, "numpy", "torch" or a :class:`manta.backend.Backend` (default: the global backend).
 
@@ -111,6 +114,11 @@ def align_non_rigid(
     ridge = 1.0 / (cfg.magnitude_scale * extent) ** 2
     theta = np.zeros((lattice.P, 2))
     theta_reference = None  # global rotation / affine map on which the priors are centred
+    if transform is not None:
+        A, t = transform
+        theta = lattice.nodes @ (np.asarray(A, float) - np.eye(2)).T + np.asarray(t, float)
+        theta_reference = theta.copy()
+
     image_history = []
     affine_params = None
 
@@ -133,7 +141,7 @@ def align_non_rigid(
 
     # Stage A: image likelihood (affine at the coarsest level, then B-spline), annealed over the blur widths
     image_energy = None
-    for level, sigma in tqdm(enumerate(sigmas), total=len(sigmas), desc="Computing image likelihood"):
+    for level, sigma in tqdm(enumerate(sigmas), total=len(sigmas), desc="Computing image likelihood", disable=not verbose):
         refine_to(refinements[level])
         merge = hierarchy[min(domain_levels[level], len(hierarchy) - 1)]
         source_channels, target_channels, channel_weights = _channels(
@@ -153,7 +161,7 @@ def align_non_rigid(
                 callback("rotation", 0, lattice, theta)
 
         if level == 0 and cfg.affine_stage:
-            prior_center = theta.copy() if use_residual_prior else None
+            prior_center = theta.copy() if use_residual_prior else theta_reference
             theta, info = _image_stage(
                 source, target, source_channels, target_channels, channel_weights, sigma, lattice, theta,
                 prior_precision, prior_center, source_area, target_area, cfg, affine=True, overlap_mask=cfg.overlap_mask,
@@ -210,8 +218,7 @@ def align_non_rigid(
     n_iterations = cfg.point_max_iter if cfg.point_mode != "never" else 0
 
     # Stage B: point likelihood with latent correspondences (variational EM)
-    for iteration in tqdm(range(n_iterations), desc="Optimising point likelihood"):
-
+    for iteration in tqdm(range(n_iterations), desc="Optimising point likelihood", disable= not verbose):
         # E-step: responsibilities over the k nearest warped source cells and the outlier component
         sigma = np.sqrt(noise_var)
         warped_source = source + basis @ theta
@@ -236,10 +243,10 @@ def align_non_rigid(
             if jacobian_det.min() >= cfg.fold_threshold:
                 break
             smoothness *= 2.0
-        theta_cov = bk.cho_inverse(factor)
+        theta_cov = bk.cho_inverse(factor) # type: ignore
         positional_var = lattice.pointwise_variance(source, theta_cov)
-        max_change = float(np.abs(basis @ (theta_new - theta)).max())
-        theta = theta_new
+        max_change = float(np.abs(basis @ (theta_new - theta)).max()) # type: ignore
+        theta = theta_new # type: ignore
         warped_source = source + basis @ theta
 
         # M-step for the noise variance, outlier weight and label noise
@@ -273,12 +280,12 @@ def align_non_rigid(
         point_history.append(
             dict(iter=iteration, sigma=float(np.sqrt(noise_var)), w=outlier_weight, nu=label_noise,
                  alpha=float(smoothness), change=max_change, loglik=stats["loglik"], gain=stats["gain"],
-                 k=n_neighbours, min_detJ=float(jacobian_det.min()))
+                 k=n_neighbours, min_detJ=float(jacobian_det.min())) # type: ignore
         )
 
         if callback is not None:
             callback("point", iteration, lattice, theta)
-        if cfg.verbose:
+        if verbose:
             print("point", point_history[-1])
         if iteration >= 2 and max_change < cfg.point_tol * spacing:
             break
@@ -293,7 +300,7 @@ def align_non_rigid(
             theta = theta_stage_a
             lattice = lattice_stage_a
             basis = lattice.basis(source)
-            if cfg.verbose:
+            if verbose:
                 print(f"stage B rejected: image energy {energy_stage_b:.1f} > {energy_stage_a:.1f}")
         point_history.append(dict(gate_eA=float(energy_stage_a), gate_eB=float(energy_stage_b),
                                   accepted=bool(accepted)))

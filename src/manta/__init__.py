@@ -6,8 +6,8 @@ from .plotting import *
 from .reconstruction import *
 from .registration import align_rigid, align_non_rigid
 
-from .config import PairwiseConfig, StackConfig
+from .config import RepresentationConfig, DomainConfig, PairwiseConfig, StackConfig
 from .data import Slice
 from .domains import DomainModel
-from .preprocessing import JointRepresentation, fit_joint_representation
+from .preprocessing import JointRepresentation, center, fit_joint_representation
 from .utils import set_seed

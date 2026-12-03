@@ -84,7 +84,7 @@ def align_bidirectional(
     config: PairwiseConfig | None = None,
     backend=None,
     n_jobs: int = 1,
-    verbose: bool = False,
+    verbose: bool = True,
 ) -> tuple[dict, dict]:
     """
     Register every section onto its neighbours in both directions.
@@ -121,19 +121,25 @@ def align_bidirectional(
         target_posteriors = posteriors[target] if posteriors is not None else None
 
         # Rigid Alignment
-        rigid_alignment = align_rigid(coords[source], coords[target], source_embedding, target_embedding, cfg)
+        rigid_alignment = align_rigid(coords[source], coords[target], source_embedding, target_embedding, cfg, verbose=False)
 
         # Non-Rigid Alignment
         return align_non_rigid(rigid_alignment.source_transformed, coords[target], source_posteriors, target_posteriors,
                                domain_frequencies, memberships, cfg, lattice=lattice, extent=extent, # type: ignore
-                               spacing=spacing, backend=backend)
+                               transform=None, spacing=spacing, backend=backend, verbose=False)
 
     if n_jobs == 1:
         results = [run(pair) for pair in tqdm(jobs, desc="Registering pairs (both directions)", disable=not verbose)]
     else:
-        results = Parallel(n_jobs=n_jobs)(
-            delayed(run)(pair) for pair in tqdm(jobs, desc="Registering pairs (both directions)", disable=not verbose)
-        )
+        with Parallel(n_jobs=n_jobs, return_as="generator_unordered") as parallel:
+            results = list(
+                tqdm(
+                    parallel(delayed(run)(pair) for pair in jobs),
+                    total=len(jobs),
+                    desc="Registering pairs (both directions)",
+                    disable=not verbose,
+                )
+            )
 
     forward = {pair: result for pair, result in zip(jobs, results) if pair[0] < pair[1]}
     backward = {pair: result for pair, result in zip(jobs, results) if pair[0] > pair[1]}
