@@ -80,6 +80,17 @@ def plot_posterior_samples(result, n_samples: int = 3, resolution: int = 200, se
     return panels
 
 
+def _prior_draw(stencils, rng) -> np.ndarray:
+    """
+    Coefficients (P, 2) with precision D^T D, without the directions that have no bending energy.
+
+    The random numbers are drawn per stencil: L^+ D^T xi has the covariance L^+ for L = D^T D. Unlike random weights of
+    eigenvectors, which are not unique, the result does not depend on the linear algebra library.
+    """
+    noise = stencils.T @ rng.standard_normal((stencils.shape[0], 2))
+    return np.linalg.pinv((stencils.T @ stencils).toarray(), rcond=1e-9, hermitian=True) @ noise
+
+
 @plot_function
 def plot_prior_samples(lattice, coords, scales: Sequence[float] = (0.003, 0.01, 0.03), extent: float | None = None, seed: int = 0) -> list[Panel]:
     """
@@ -91,14 +102,9 @@ def plot_prior_samples(lattice, coords, scales: Sequence[float] = (0.003, 0.01, 
     coords = np.asarray(coords, float)
     extent = extent or float((coords.max(0) - coords.min(0)).max())
     stencils, _ = lattice.bending_stencils()
-    bending = (stencils.T @ stencils).toarray()
-    values, vectors = eigh(bending)
-    keep = values > 1e-9 * values.max()                                               # directions with bending energy
-    noise = np.random.default_rng(seed).standard_normal((int(keep.sum()), 2))
-    unit = vectors[:, keep] @ (noise / np.sqrt(values[keep])[:, None])
+    unit = _prior_draw(stencils, np.random.default_rng(seed))
     panels = []
     for i, s in enumerate(scales):
         theta = unit / np.sqrt(_alpha_from_scale(lattice.P, extent, s))
-        typical = float(np.median(np.linalg.norm(lattice.displacement(coords, theta), axis=1)))
-        panels.append(Panel([grid_lines(coords, lattice, theta)], kind="map", title=f"<i>s</i> = {s:g}: median {typical:.0f} µm", scalebar=None if i == 0 else 0))
+        panels.append(Panel([grid_lines(coords, lattice, theta)], kind="map", title=f"<i>s</i> = {s:g}", scalebar=None if i == 0 else 0))
     return panels

@@ -338,3 +338,13 @@ def test_log_axes_always_have_ticks(low, high):
     from manta.plotting._text import nice_ticks
     ticks = nice_ticks(low, high, 5, log=True)
     assert len(ticks) >= 2 and low <= ticks.min() and ticks.max() <= high
+
+
+def test_prior_draws_have_the_covariance_of_the_prior():
+    from manta.core.bspline import Lattice
+    from manta.plotting.posterior import _prior_draw
+    stencils, _ = Lattice((0, 0), 1.0, (6, 6)).bending_stencils()
+    rng = np.random.default_rng(0)
+    draws = np.concatenate([_prior_draw(stencils, rng) for _ in range(20000)], axis=1)
+    expected = np.linalg.pinv((stencils.T @ stencils).toarray(), rcond=1e-9, hermitian=True)
+    assert np.abs(draws @ draws.T / draws.shape[1] - expected).max() < 0.04 * np.abs(expected).max()
