@@ -15,55 +15,109 @@ def knn_graph(
     edge_alpha: float = 3.0
 ) -> sp.csr_matrix:
     """
-    Symmetric k-NN adjacency with long edges removed.
+    Symmetric k-nearest-neighbour graph without long edges.
 
-    An edge (i, j) is kept when j is among the k nearest neighbours of i or vice versa,
-    and its length does not exceed edge_alpha times the median nearest-neighbour distance. 
+    Two cells are connected if one of them is among the ``k`` nearest neighbours of the other and their distance does
+    not exceed ``edge_alpha`` times the median nearest-neighbour distance.
+
+    Parameters
+    ----------
+    coords : (n_cells, n_dimensions) array
+        Cell positions.
+    k : int
+        Number of neighbours.
+    edge_alpha : float
+        Longest edge, in median nearest-neighbour distances.
+
+    Returns
+    -------
+    (n_cells, n_cells) sparse matrix
+        Adjacency matrix with entries 0 and 1.
     """
     coords = np.asarray(coords, float)
-    n = len(coords)
-    k = int(min(k, n))
+    n_cells = len(coords)
+    k = int(min(k, n_cells))
 
     tree = cKDTree(coords)
-    d, idx = tree.query(coords, k + 1)  # include self
-    d, idx = d[:, 1:], idx[:, 1:]
+    distances, neighbours = tree.query(coords, k + 1)       # the nearest one is the cell itself
+    distances, neighbours = distances[:, 1:], neighbours[:, 1:]
 
-    med = np.median(d[:, 0])
-    keep = d <= edge_alpha * max(med, 1e-12)
+    median_distance = np.median(distances[:, 0])
+    keep = distances <= edge_alpha * max(median_distance, 1e-12)
 
-    rows = np.repeat(np.arange(n), k)[keep.ravel()]
-    cols = idx.ravel()[keep.ravel()]
+    rows = np.repeat(np.arange(n_cells), k)[keep.ravel()]
+    columns = neighbours.ravel()[keep.ravel()]
 
-    A = sp.csr_matrix((np.ones(len(rows)), (rows, cols)), shape=(n, n))
-    A = ((A + A.T) > 0).astype(float)
-    return A.tocsr()
+    adjacency = sp.csr_matrix((np.ones(len(rows)), (rows, columns)), shape=(n_cells, n_cells))
+    adjacency = ((adjacency + adjacency.T) > 0).astype(float)
+    return adjacency.tocsr()
 
 
-def random_walk(A: sp.csr_matrix) -> sp.csr_matrix:
-    """Row-stochastic transition matrix P = D^{-1} A. Isolated nodes get a self-loop."""
-    deg = np.asarray(A.sum(1)).ravel()
-    iso = deg == 0
-    if iso.any():
-        A = A + sp.diags(iso.astype(float))
-        deg = np.asarray(A.sum(1)).ravel()
+def random_walk(adjacency: sp.csr_matrix) -> sp.csr_matrix:
+    """
+    Transition matrix of the random walk on a graph.
 
-    D_inv = sp.diags(1.0 / deg)
-    P = D_inv @ A
-    return sp.csr_matrix(P)
+    Parameters
+    ----------
+    adjacency : (n_cells, n_cells) sparse matrix
+        Adjacency matrix. Cells without neighbours get an edge to themselves.
+
+    Returns
+    -------
+    (n_cells, n_cells) sparse matrix
+        Adjacency matrix with every row divided by its sum.
+    """
+    degree = np.asarray(adjacency.sum(1)).ravel()
+    isolated = degree == 0
+    if isolated.any():
+        adjacency = adjacency + sp.diags(isolated.astype(float))
+        degree = np.asarray(adjacency.sum(1)).ravel()
+
+    inverse_degree = sp.diags(1.0 / degree)
+    return sp.csr_matrix(inverse_degree @ adjacency)
 
 
 def diffuse(
-    P: sp.csr_matrix,
-    F: np.ndarray,
+    transition: sp.csr_matrix,
+    features: np.ndarray,
     steps: int
 ) -> list[np.ndarray]:
-    """[F, P F, P^2 F, ..., P^steps F]"""
-    out = [np.asarray(F, float)]
+    """
+    Features after 0, 1, ..., ``steps`` steps of a random walk.
+
+    Parameters
+    ----------
+    transition : (n_cells, n_cells) sparse matrix
+        Transition matrix, see :func:`random_walk`.
+    features : (n_cells, n_features) array
+        Features of the cells.
+    steps : int
+        Number of steps.
+
+    Returns
+    -------
+    list of (n_cells, n_features) array
+        The ``steps + 1`` feature matrices, starting with the features themselves.
+    """
+    diffused = [np.asarray(features, float)]
     for _ in range(steps):
-        out.append(P @ out[-1])
-    return out
+        diffused.append(transition @ diffused[-1])
+    return diffused
 
 
 def median_spacing(coords: np.ndarray) -> float:
-    d, _ = cKDTree(coords).query(coords, 2)
-    return float(np.median(d[:, 1]))
+    """
+    Median distance of the cells to their nearest neighbour.
+
+    Parameters
+    ----------
+    coords : (n_cells, n_dimensions) array
+        Cell positions.
+
+    Returns
+    -------
+    float
+        Spacing in coordinate units.
+    """
+    distances, _ = cKDTree(coords).query(coords, 2)
+    return float(np.median(distances[:, 1]))

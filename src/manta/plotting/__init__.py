@@ -1,8 +1,10 @@
 """
 Figures of all steps of MANTA, with Matplotlib (print) and Plotly (interactive).
 
-Every ``plot_*`` function draws at the size of a journal column and accepts ``backend="plotly"``; ``plot_x.panel(...)``
-returns the backend-free description, which :class:`Figure` and :func:`compose` combine into larger figures.
+Every ``plot_*`` function draws at the size of a journal column and accepts ``backend="plotly"``. All except
+:func:`plot_summary` also accept ``ax`` or ``axes`` to draw into existing Matplotlib axes, and have an attribute ``panel``
+with the same arguments: ``plot_x.panel(...)`` returns the backend-free description, which :class:`Figure` and
+:func:`compose` combine into larger figures.
 
 >>> from manta import plotting as mp
 >>> mp.plot_overlay(result.transform(), result.target_coords)
@@ -30,7 +32,18 @@ from .stack import (animate_stack, plot_anatomy_precision, plot_pair_weights, pl
                     plot_stack_traces, plot_trajectories)
 from .summary import plot_summary
 
-__all__ = [name for name in dir() if name.startswith("plot_")] + [
-    "PALETTES", "Theme", "get_theme", "set_theme", "domain_colors", "domain_palette", "ColorScale", "Panel", "Figure", "SINGLE", "DOUBLE", "compose",
-    "panel_grid", "label_panels", "save_figure", "set_style", "correspondences", "density_level", "rigid_trace", "available_plot_backends",
-    "get_plot_backend", "set_plot_backend", "displacement_grid", "affine_part", "domain_legend", "animate_stack"]
+__all__ = [
+    "plot_overlay", "plot_pairwise", "plot_alignment_steps", "plot_density_overlay", "plot_error_map", "plot_outlier_probability", "plot_support",
+    "plot_entropy", "plot_tear_map", "plot_convergence", "plot_acceptance_test", "plot_match_residuals", "plot_correspondence",
+    "plot_calibration", "plot_displacement_heatmap", "plot_displacement_quiver", "plot_jacobian", "plot_displacement_sd", "plot_control_points",
+    "plot_deformed_grid", "plot_affine_split", "plot_displacement_distribution", "plot_field_levels", "plot_domains", "plot_domain_posterior",
+    "plot_domain_hierarchy", "plot_domain_tree", "plot_domain_shares", "plot_domain_profiles", "plot_domain_confidence", "plot_potts_effect",
+    "plot_feature", "plot_embedding_components", "plot_explained_variance", "plot_gene_loadings", "plot_section_mixing", "plot_density_levels",
+    "plot_robust_weights", "plot_schedule", "plot_learned_parameters", "plot_config", "plot_sweep", "plot_information_spectrum",
+    "plot_posterior_correlation", "plot_posterior_samples", "plot_prior_samples", "plot_rigid_matches", "plot_rigid_poses",
+    "plot_rigid_residuals", "plot_rigid_summary", "plot_stack_3d", "plot_section_errors", "plot_pair_weights", "plot_trajectories",
+    "plot_stack_fields", "plot_stack_traces", "plot_anatomy_precision", "plot_stack_sd", "plot_summary", "PALETTES", "Theme", "get_theme",
+    "set_theme", "domain_colors", "domain_palette", "ColorScale", "Panel", "Figure", "SINGLE", "DOUBLE", "compose", "plot_function", "panel_grid",
+    "label_panels", "save_figure", "set_style", "correspondences", "density_level", "rigid_trace", "available_plot_backends", "get_plot_backend",
+    "set_plot_backend", "displacement_grid", "affine_part", "domain_legend", "animate_stack",
+]

@@ -9,6 +9,7 @@ from ._base import Backend
 
 
 def _require_torch():
+    """The torch module, or an ImportError that says how to install it."""
     try:
         import torch
     except ImportError as exc:  # pragma: no cover - depends on the environment
@@ -18,19 +19,26 @@ def _require_torch():
 
 class TorchBackend(Backend):
     """
-    PyTorch backend.
+    PyTorch backend (CPU or CUDA).
 
     Parameters
     ----------
     device : str or torch.device, optional
-        ``"cuda"``, ``"cuda:1"``, ``"cpu"``... Defaults to CUDA when available, otherwise CPU.
-    dtype : str, optional
-        ``"float64"`` (default; agrees with the NumPy backend to round-off) or ``"float32"`` (faster on GPUs,
-        results differ slightly).
-    deterministic : bool, optional
-        Enable :func:`torch.use_deterministic_algorithms` so that CUDA runs are bitwise reproducible.
-    knn_block : int, optional
-        Number of query points per block in the brute-force nearest-neighbour search (memory/speed trade-off).
+        For example ``"cuda"``, ``"cuda:1"`` or ``"cpu"``; ``None`` takes CUDA when available, otherwise the CPU.
+    dtype : str
+        ``"float64"`` (agrees with the NumPy backend up to round-off) or ``"float32"`` (faster on GPUs, results differ
+        slightly).
+    deterministic : bool
+        Call :func:`torch.use_deterministic_algorithms`, so that CUDA runs are bitwise reproducible. This is a global
+        setting of PyTorch; operations without a deterministic version only give a warning.
+    knn_block : int
+        Number of target cells per block of the brute-force nearest-neighbour search. Larger blocks are faster and
+        need more memory.
+
+    Raises
+    ------
+    ImportError
+        If PyTorch is not installed.
     """
 
     name = "torch"
@@ -52,10 +60,9 @@ class TorchBackend(Backend):
         return f"<TorchBackend device={self.device} dtype={self.dtype}>"
 
     def asarray(self, x):
-        t = self.torch
-        if isinstance(x, t.Tensor):
+        if isinstance(x, self.torch.Tensor):
             return x.to(device=self.device, dtype=self.dtype)
-        return t.as_tensor(np.asarray(x, dtype=float), dtype=self.dtype, device=self.device)
+        return self.torch.as_tensor(np.asarray(x, dtype=float), dtype=self.dtype, device=self.device)
 
     def to_numpy(self, x) -> np.ndarray:
         if isinstance(x, self.torch.Tensor):
@@ -68,145 +75,177 @@ class TorchBackend(Backend):
     def stack(self, arrays, axis: int = 0):
         return self.torch.stack(list(arrays), dim=axis)
 
-    def _sparse_tensor(self, A, transpose=False):
-        key = (id(A), transpose)
-        hit = self._sparse.get(key)
-        if hit is not None and hit[0] is A:
-            return hit[1]
-        M = (A.T if transpose else A).tocoo()
-        idx = np.vstack([M.row, M.col]).astype(np.int64)
-        T = self.torch.sparse_coo_tensor(self.torch.as_tensor(idx, device=self.device),
-                                         self.torch.as_tensor(M.data, dtype=self.dtype, device=self.device),
-                                         size=M.shape, check_invariants=False).coalesce()
-        self._sparse[key] = (A, T)
-        return T
+    def _sparse_tensor(self, matrix, transpose=False):
+        """Device copy of a SciPy sparse matrix (or of its transpose), cached until :meth:`clear_cache`."""
+        key = (id(matrix), transpose)
+        cached = self._sparse.get(key)
+        if cached is not None and cached[0] is matrix:
+            return cached[1]
+        entries = (matrix.T if transpose else matrix).tocoo()
+        indices = np.vstack([entries.row, entries.col]).astype(np.int64)
+        tensor = self.torch.sparse_coo_tensor(self.torch.as_tensor(indices, device=self.device),
+                                              self.torch.as_tensor(entries.data, dtype=self.dtype, device=self.device),
+                                              size=entries.shape, check_invariants=False).coalesce()
+        self._sparse[key] = (matrix, tensor)
+        return tensor
 
-    def spmm(self, A, x):
+    def spmm(self, matrix, x):
         x = self.asarray(x)
-        return self.torch.sparse.mm(self._sparse_tensor(A), x if x.ndim == 2 else x[:, None]).reshape(
-            (A.shape[0],) + tuple(x.shape[1:]))
+        return self.torch.sparse.mm(self._sparse_tensor(matrix), x if x.ndim == 2 else x[:, None]).reshape(
+            (matrix.shape[0],) + tuple(x.shape[1:]))
 
-    def spmm_T(self, A, x):
+    def spmm_T(self, matrix, x):
         x = self.asarray(x)
-        return self.torch.sparse.mm(self._sparse_tensor(A, True), x if x.ndim == 2 else x[:, None]).reshape(
-            (A.shape[1],) + tuple(x.shape[1:]))
+        return self.torch.sparse.mm(self._sparse_tensor(matrix, True), x if x.ndim == 2 else x[:, None]).reshape(
+            (matrix.shape[1],) + tuple(x.shape[1:]))
 
     def clear_cache(self) -> None:
         self._sparse.clear()
 
     def _corners(self, mesh, points):
-        t = self.torch
-        p = self.asarray(points)
-        origin = t.as_tensor(mesh.origin, dtype=self.dtype, device=self.device)
-        upper = t.as_tensor(np.array(mesh.shape, float) - 1.000001, dtype=self.dtype, device=self.device)
-        u = (p - origin) / mesh.h
-        u = t.minimum(t.clamp(u, min=0.0), upper)
-        i = t.floor(u).to(t.int64)
-        f = u - i.to(self.dtype)
-        out = []
+        """The four (flat pixel index, bilinear weight) pairs of every point."""
+        torch = self.torch
+        points = self.asarray(points)
+        origin = torch.as_tensor(mesh.origin, dtype=self.dtype, device=self.device)
+        upper = torch.as_tensor(np.array(mesh.shape, float) - 1.000001, dtype=self.dtype, device=self.device)
+        position = (points - origin) / mesh.pixel_size
+        position = torch.minimum(torch.clamp(position, min=0.0), upper)
+        cell = torch.floor(position).to(torch.int64)
+        fraction = position - cell.to(self.dtype)
+        corners = []
         for di in (0, 1):
             for dj in (0, 1):
-                idx = (i[:, 0] + di) * mesh.shape[1] + (i[:, 1] + dj)
-                wt = (f[:, 0] if di else 1 - f[:, 0]) * (f[:, 1] if dj else 1 - f[:, 1])
-                out.append((idx, wt))
-        return out
+                index = (cell[:, 0] + di) * mesh.shape[1] + (cell[:, 1] + dj)
+                weight = (fraction[:, 0] if di else 1 - fraction[:, 0]) * (fraction[:, 1] if dj else 1 - fraction[:, 1])
+                corners.append((index, weight))
+        return corners
 
     def splat(self, mesh, points, values):
-        v = self.asarray(values)
-        if v.ndim == 1:
-            v = v[:, None]
-        n_pix = mesh.shape[0] * mesh.shape[1]
-        img = self.torch.zeros((n_pix, v.shape[1]), dtype=self.dtype, device=self.device)
-        for idx, wt in self._corners(mesh, points):
-            img.index_add_(0, idx, wt[:, None] * v)
-        return img.reshape(mesh.shape[0], mesh.shape[1], v.shape[1])
+        values = self.asarray(values)
+        if values.ndim == 1:
+            values = values[:, None]
+        n_pixels = mesh.shape[0] * mesh.shape[1]
+        image = self.torch.zeros((n_pixels, values.shape[1]), dtype=self.dtype, device=self.device)
+        for index, weight in self._corners(mesh, points):
+            image.index_add_(0, index, weight[:, None] * values)
+        return image.reshape(mesh.shape[0], mesh.shape[1], values.shape[1])
 
-    def _kernel(self, s_pix):
-        radius = int(4.0 * float(s_pix) + 0.5)
-        x = np.arange(-radius, radius + 1)
-        phi = np.exp(-0.5 / (s_pix * s_pix) * x ** 2)
-        phi = phi / phi.sum()
-        return self.torch.as_tensor(phi, dtype=self.dtype, device=self.device), radius
+    def _gaussian_kernel(self, sigma_pixels):
+        """Normalised Gaussian kernel truncated at 4 standard deviations (as SciPy does) and its radius."""
+        radius = int(4.0 * float(sigma_pixels) + 0.5)
+        offsets = np.arange(-radius, radius + 1)
+        kernel = np.exp(-0.5 / (sigma_pixels * sigma_pixels) * offsets ** 2)
+        kernel = kernel / kernel.sum()
+        return self.torch.as_tensor(kernel, dtype=self.dtype, device=self.device), radius
 
-    def blur(self, mesh, img, sigma: float):
-        F = self.torch.nn.functional
-        s2 = sigma ** 2 - mesh.h ** 2 / 3.0
-        s_pix = math.sqrt(max(s2, 1e-12)) / mesh.h
-        w, r = self._kernel(s_pix)
-        x = img.permute(2, 0, 1).unsqueeze(1)                 # (C, 1, nx, ny)
-        x = F.conv2d(x, w.view(1, 1, -1, 1), padding=(r, 0))
-        x = F.conv2d(x, w.view(1, 1, 1, -1), padding=(0, r))
-        return x.squeeze(1).permute(1, 2, 0)
+    def blur(self, mesh, image, sigma: float):
+        conv2d = self.torch.nn.functional.conv2d
+        corrected_variance = sigma ** 2 - mesh.pixel_size ** 2 / 3.0
+        sigma_pixels = math.sqrt(max(corrected_variance, 1e-12)) / mesh.pixel_size
+        kernel, radius = self._gaussian_kernel(sigma_pixels)
+        blurred = image.permute(2, 0, 1).unsqueeze(1)                 # (n_channels, 1, nx, ny)
+        blurred = conv2d(blurred, kernel.view(1, 1, -1, 1), padding=(radius, 0))
+        blurred = conv2d(blurred, kernel.view(1, 1, 1, -1), padding=(0, radius))
+        return blurred.squeeze(1).permute(1, 2, 0)
 
-    def sample(self, mesh, img, points):
-        flat = img.reshape(-1, img.shape[2])
-        out = None
-        for idx, wt in self._corners(mesh, points):
-            term = wt[:, None] * flat[idx]
-            out = term if out is None else out + term
-        return out
+    def sample(self, mesh, image, points):
+        flat_image = image.reshape(-1, image.shape[2])
+        samples = None
+        for index, weight in self._corners(mesh, points):
+            term = weight[:, None] * flat_image[index]
+            samples = term if samples is None else samples + term
+        return samples
 
-    def gradient(self, img, h: float, axis: int):
-        return self.torch.gradient(img, spacing=float(h), dim=axis, edge_order=1)[0]
+    def gradient(self, image, pixel_size: float, axis: int):
+        return self.torch.gradient(image, spacing=float(pixel_size), dim=axis, edge_order=1)[0]
 
-    def estep_knn(self, phi, omega, R, S, pi, Y, sigma, w, nu, area, k, return_pairs=False):
-        t = self.torch
-        NA = len(phi)
-        k = int(min(k, NA))
-        P_ = self.asarray(phi); Y_ = self.asarray(Y); R_ = self.asarray(R)
-        Sp = self.asarray(np.asarray(S) / np.asarray(pi)); om = self.asarray(omega)
-        pref = math.log((1.0 - w) / NA) - math.log(2 * math.pi * sigma ** 2)
-        logc = math.log(w / area)
-        n = t.zeros(NA, dtype=self.dtype, device=self.device)
-        m = t.zeros((NA, 2), dtype=self.dtype, device=self.device)
-        q = t.zeros(NA, dtype=self.dtype, device=self.device)
-        NB = len(Y)
-        P0 = t.empty(NB, dtype=self.dtype, device=self.device)
-        ent = t.empty(NB, dtype=self.dtype, device=self.device)
-        lse_all = t.empty(NB, dtype=self.dtype, device=self.device)
-        nu_mass = t.zeros((), dtype=self.dtype, device=self.device)
-        all_idx, all_P = [], []
-        for s in range(0, NB, self.knn_block):
-            Yc = Y_[s:s + self.knn_block]
-            D = t.cdist(Yc, P_)
-            d, idx = t.topk(D, k, dim=1, largest=False, sorted=True)
-            g = nu + (1.0 - nu) * t.einsum("jck,jk->jc", R_[idx], Sp[s:s + self.knn_block])
-            logp = pref + t.log(g) + t.log(om[idx]) - d ** 2 / (2 * sigma ** 2)
-            full = t.full((len(Yc), 1), logc, dtype=self.dtype, device=self.device)
-            lse = t.logsumexp(t.cat([logp, full], 1), dim=1)
-            Pm = t.exp(logp - lse[:, None])
-            p0 = t.exp(logc - lse)
-            P0[s:s + self.knn_block] = p0
-            lse_all[s:s + self.knn_block] = lse
-            ent[s:s + self.knn_block] = -(Pm * t.log(Pm + 1e-300)).sum(1) - p0 * t.log(p0 + 1e-300)
-            flat, Pf = idx.reshape(-1), Pm.reshape(-1)
-            Yr = Yc.repeat_interleave(k, dim=0)
-            n.index_add_(0, flat, Pf)
-            m.index_add_(0, flat, Pf[:, None] * Yr)
-            q.index_add_(0, flat, Pf * (Yr ** 2).sum(1))
-            nu_mass = nu_mass + (Pm * (nu / g)).sum()
+    def estep_knn(self, warped_source, source_weights, source_posteriors, target_posteriors, domain_frequencies,
+                  target_coords, sigma, outlier_weight, label_noise, target_area, n_neighbours, return_pairs=False):
+        # Same computation as manta.registration._estep, with a brute-force neighbour search on the device
+        torch = self.torch
+        n_source, n_target = len(warped_source), len(target_coords)
+        n_neighbours = int(min(n_neighbours, n_source))
+        warped_source = self.asarray(warped_source)
+        target_coords = self.asarray(target_coords)
+        source_posteriors = self.asarray(source_posteriors)
+        posterior_ratio = self.asarray(np.asarray(target_posteriors) / np.asarray(domain_frequencies))
+        source_weights = self.asarray(source_weights)
+
+        # Log prior of one source component (including the Gaussian normaliser) and log density of the outlier
+        log_source_prior = math.log((1.0 - outlier_weight) / n_source) - math.log(2 * math.pi * sigma ** 2)
+        log_outlier_density = math.log(outlier_weight / target_area)
+
+        # Accumulators
+        matched_mass = torch.zeros(n_source, dtype=self.dtype, device=self.device)
+        matched_sum = torch.zeros((n_source, 2), dtype=self.dtype, device=self.device)
+        matched_square_sum = torch.zeros(n_source, dtype=self.dtype, device=self.device)
+        outlier_probability = torch.empty(n_target, dtype=self.dtype, device=self.device)
+        entropy = torch.empty(n_target, dtype=self.dtype, device=self.device)
+        log_evidence = torch.empty(n_target, dtype=self.dtype, device=self.device)
+        label_noise_mass = torch.zeros((), dtype=self.dtype, device=self.device)
+        all_neighbours, all_responsibilities = [], []
+
+        for start in range(0, n_target, self.knn_block):
+            block = slice(start, start + self.knn_block)
+            targets = target_coords[block]
+            distances, neighbours = torch.topk(torch.cdist(targets, warped_source), n_neighbours, dim=1,
+                                               largest=False, sorted=True)
+
+            # Log joint probability of every (target, candidate source) pair
+            label_ratio = label_noise + (1.0 - label_noise) * torch.einsum(
+                "jck,jk->jc", source_posteriors[neighbours], posterior_ratio[block])
+            log_joint = (log_source_prior + torch.log(label_ratio) + torch.log(source_weights[neighbours])
+                         - distances ** 2 / (2 * sigma ** 2))
+
+            # Normalise over the candidates and the outlier component
+            log_outlier = torch.full((len(targets), 1), log_outlier_density, dtype=self.dtype, device=self.device)
+            block_log_evidence = torch.logsumexp(torch.cat([log_joint, log_outlier], 1), dim=1)
+            responsibilities = torch.exp(log_joint - block_log_evidence[:, None])
+            block_outlier_probability = torch.exp(log_outlier_density - block_log_evidence)
+            outlier_probability[block] = block_outlier_probability
+            log_evidence[block] = block_log_evidence
+            entropy[block] = (-(responsibilities * torch.log(responsibilities + 1e-300)).sum(1)
+                              - block_outlier_probability * torch.log(block_outlier_probability + 1e-300))
+
+            # Scatter the responsibilities onto the source cells
+            flat_neighbours, flat_responsibilities = neighbours.reshape(-1), responsibilities.reshape(-1)
+            repeated_targets = targets.repeat_interleave(n_neighbours, dim=0)
+            matched_mass.index_add_(0, flat_neighbours, flat_responsibilities)
+            matched_sum.index_add_(0, flat_neighbours, flat_responsibilities[:, None] * repeated_targets)
+            matched_square_sum.index_add_(0, flat_neighbours,
+                                          flat_responsibilities * (repeated_targets ** 2).sum(1))
+            label_noise_mass = label_noise_mass + (responsibilities * (label_noise / label_ratio)).sum()
             if return_pairs:
-                all_idx.append(idx); all_P.append(Pm)
-        tn = self.to_numpy
-        out = dict(n=tn(n), m=tn(m), q=tn(q), P0=tn(P0), nu_mass=float(nu_mass), loglik=float(lse_all.sum()),
-                   gain=float((lse_all - logc).mean()), entropy=tn(ent), mode="knn")
+                all_neighbours.append(neighbours)
+                all_responsibilities.append(responsibilities)
+
+        statistics = dict(
+            matched_mass=self.to_numpy(matched_mass),
+            matched_sum=self.to_numpy(matched_sum),
+            matched_square_sum=self.to_numpy(matched_square_sum),
+            outlier_probability=self.to_numpy(outlier_probability),
+            label_noise_mass=float(label_noise_mass),
+            log_likelihood=float(log_evidence.sum()),
+            gain=float((log_evidence - log_outlier_density).mean()),
+            entropy=self.to_numpy(entropy),
+        )
         if return_pairs:
-            out["idx"] = t.cat(all_idx, 0).cpu().numpy()
-            out["P"] = tn(t.cat(all_P, 0))
-        return out
+            statistics["neighbours"] = torch.cat(all_neighbours, 0).cpu().numpy()
+            statistics["responsibilities"] = self.to_numpy(torch.cat(all_responsibilities, 0))
+        return statistics
 
-    def cholesky(self, A):
-        return self.torch.linalg.cholesky(self.asarray(A))
+    def cholesky(self, matrix):
+        return self.torch.linalg.cholesky(self.asarray(matrix))
 
-    def cho_solve(self, factor, B) -> np.ndarray:
-        return self.to_numpy(self.torch.cholesky_solve(self.asarray(B), factor))
+    def cho_solve(self, factor, right_hand_side) -> np.ndarray:
+        return self.to_numpy(self.torch.cholesky_solve(self.asarray(right_hand_side), factor))
 
     def cho_inverse(self, factor) -> np.ndarray:
         return self.to_numpy(self.torch.cholesky_inverse(factor))
 
-    def eigh(self, A):
-        w, V = self.torch.linalg.eigh(self.asarray(A))
-        return self.to_numpy(w), self.to_numpy(V)
+    def eigh(self, matrix):
+        eigenvalues, eigenvectors = self.torch.linalg.eigh(self.asarray(matrix))
+        return self.to_numpy(eigenvalues), self.to_numpy(eigenvectors)
 
-    def inv(self, A) -> np.ndarray:
-        return self.to_numpy(self.torch.linalg.inv(self.asarray(A)))
+    def inv(self, matrix) -> np.ndarray:
+        return self.to_numpy(self.torch.linalg.inv(self.asarray(matrix)))

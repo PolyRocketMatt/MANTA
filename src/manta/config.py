@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from typing import Literal, Optional
+from typing import Any, Literal
 
 import numpy as np
 
@@ -14,7 +14,39 @@ __all__ = ["RepresentationConfig", "DomainConfig", "PairwiseConfig", "StackConfi
 
 @dataclass
 class RepresentationConfig:
-    """Parameters of :func:`manta.fit_joint_representation`."""
+    """
+    Parameters of :func:`manta.fit_joint_representation`.
+
+    Attributes
+    ----------
+    n_pcs : int
+        Number of principal components.
+    n_nmf : int
+        Number of NMF factors.
+    max_fit_cells : int
+        Largest number of cells, pooled over all sections, used to fit the model.
+    normalized_input : bool
+        The expression is already normalised: skip the library-size normalisation and log1p.
+    target_sum : float
+        Library size of every cell after normalisation.
+    nmf_solver : {"online", "sklearn"}
+        "online" is the mini-batch solver in PyTorch, "sklearn" is :class:`sklearn.decomposition.NMF`.
+    nmf_kwargs : dict or None
+        Further arguments of the online solver, for example ``max_epochs`` or ``batch_size``.
+    nmf_max_iter : int
+        Largest number of iterations of the scikit-learn solver.
+    nmf_tolerance : float
+        Stopping tolerance of the scikit-learn solver.
+    chunk_size : int
+        Number of cells embedded at once.
+    dtype : dtype
+        Data type of the embeddings; ``np.float32`` halves their memory.
+    nnls_iter : int
+        Iterations of the projection of cells onto the NMF dictionary.
+    seed : int
+        Seed of the subsample, the randomised SVD and the NMF.
+    """
+
     n_pcs: int = 30
     n_nmf: int = 12
     max_fit_cells: int = 50_000
@@ -33,9 +65,35 @@ class RepresentationConfig:
 
 @dataclass
 class DomainConfig:
-    """Parameters of :func:`manta.DomainModel`."""
+    """
+    Parameters of :class:`manta.DomainModel`.
+
+    Attributes
+    ----------
+    n_domains : int
+        Number of domains at the finest level (components of the Gaussian mixture).
+    levels : tuple of int
+        Numbers of domains of the coarser hierarchy levels. The finest level is always added.
+    beta : float
+        Coupling of the Potts model; larger values give smoother domains, 0 switches the smoothing off.
+    n_iter : int
+        Mean-field iterations of the Potts model.
+    n_features : int
+        Number of principal components of the pooled features that the mixture is fitted on.
+    n_diffusion : int
+        Random-walk steps over which the embeddings are diffused on the spatial graph.
+    k_graph : int
+        Number of neighbours in the spatial graph.
+    balanced : bool
+        Build the hierarchy with size-aware merges, which avoid one very large coarse domain, instead of Ward linkage.
+    max_fit_cells : int
+        Largest number of cells, pooled over all sections, used to fit the mixture.
+    seed : int
+        Seed of the subsample and the mixture.
+    """
+
     n_domains: int = 16
-    levels: tuple[int,...] = (4, 8)
+    levels: tuple[int, ...] = (4, 8)
     beta: float = 1.0
     n_iter: int = 5
     n_features: int = 20
@@ -49,87 +107,222 @@ class DomainConfig:
 
 @dataclass
 class PairwiseConfig:
-    """Parameters of :func:`manta.register_pair` (pairwise registration)."""
-    
+    """
+    Parameters of :func:`manta.align_rigid` and :func:`manta.align_non_rigid`.
+
+    Lengths are given relative to the tissue extent (the larger side of the bounding box) or to the cell spacing (the
+    median nearest-neighbour distance), as stated for every field.
+
+    Attributes
+    ----------
+    scales : tuple of float or None
+        Rigid alignment: bin sizes of the passes, in coordinate units. None uses 1/4, 1/8 and 1/16 of the extent.
+    min_bin_points : int
+        Smallest number of cells of a bin that takes part in the matching.
+    min_similarity : float
+        Smallest cosine similarity of two matched bins.
+    mutual_match : bool
+        Keep only pairs of bins that are each other's best match.
+    ransac_min_samples : int or None
+        Matches drawn per RANSAC trial. None draws 3.
+    ransac_iter : int
+        Number of RANSAC trials.
+    ransac_threshold : float or None
+        Largest residual of an inlier, in bin sizes. None uses a tenth of the median distance of the matched target
+        bins from their centre.
+    allow_scaling : bool
+        Estimate an isotropic scale in addition to the rotation and translation.
+    weigh_voxel_count : bool
+        Weight every match by the number of cells in the smaller of its two bins in the final fit of a pass.
+    lattice_start : float
+        Spacing of the initial lattice of control points, as a fraction of the extent.
+    deformation_scale : float
+        Expected amplitude of the deformation that remains after the affine map, as a fraction of the extent. It sets
+        the smoothness (bending precision) of the displacement field.
+    magnitude_scale : float
+        Prior standard deviation of the displacement of a control point (ridge prior), as a fraction of the extent.
+    max_control_points : int
+        Largest number of control points that the "auto" schedule refines the lattice to; it bounds memory and time.
+    schedule : {"auto", "fixed"}
+        "auto" derives the levels of the image stage from the extent and the cell spacing; "fixed" takes them from
+        ``image_sigmas``, ``image_refinements`` and ``image_domain_levels``.
+    image_sigma_start : float
+        "auto" schedule: first (widest) blur width, as a fraction of the extent. It is halved from level to level.
+    image_sigma_floor : float
+        "auto" schedule: lower limit of the blur width, in cell spacings.
+    lattice_per_sigma : float
+        "auto" schedule: lattice spacing aimed at, in blur widths.
+    image_max_domain_level : int
+        "auto" schedule: index of the finest domain level used by the image stage (0 is the coarsest).
+    image_sigmas : tuple of float
+        "fixed" schedule: blur width of every level, as a fraction of the extent.
+    image_refinements : tuple of int
+        "fixed" schedule: number of halvings of the initial lattice spacing at every level.
+    image_domain_levels : tuple of int
+        "fixed" schedule: index of the domain level used at every level.
+    image_min_sigma : float
+        "fixed" schedule: smallest blur width, in cell spacings.
+    affine_stage : bool
+        Fit a global affine map with the image likelihood before the B-spline levels.
+    affine_replaces_first_level : bool
+        Fit only the affine map at the first level, without a B-spline update, if there is more than one level.
+    pixels_per_sigma : float
+        Pixels of the density images per blur width.
+    image_max_iter : int
+        Largest number of L-BFGS iterations per alternation.
+    image_outer : int
+        Alternations per level between the field and the noise variance with the robust pixel weights.
+    image_dof : float or None
+        Degrees of freedom of the Student-t pixel noise, which is robust to missing tissue. None is Gaussian noise.
+    image_precondition : {"level", "outer"} or None
+        Gauss-Newton preconditioner of L-BFGS: built once per blur width ("level") or at every alternation ("outer").
+        None is plain L-BFGS.
+    rotation_search : bool
+        Scan global rotations exhaustively before the affine stage.
+    rotation_range : float
+        Rotations from ``-rotation_range`` to ``+rotation_range`` are scanned, in degrees.
+    rotation_step : float
+        Step of the scan, in degrees.
+    prior_on_residual : bool or None
+        Centre the priors on the fitted global map, so that only the residual deformation is penalised. None does so if
+        ``rotation_search`` is on.
+    overlap_mask : bool
+        Evaluate the image likelihood only in the region imaged in both sections.
+    overlap_dilation : float
+        Dilation of the overlap region, in blur widths.
+    auto_deformation_scale : tuple of float or None
+        Candidate values of ``deformation_scale``; the one with the highest held-out likelihood is used. None uses
+        ``deformation_scale`` itself.
+    auto_holdout : float
+        Fraction of the target blocks (or cells) held out to compare the candidates.
+    auto_holdout_block : float or None
+        Side of the held-out blocks, as a fraction of the extent of the target. None holds out random cells.
+    auto_seed : int
+        Seed of the held-out selection.
+    point_mode : {"auto", "always", "never"}
+        Point stage: "auto" keeps its result only if it does not degrade the finest image fit, "always" keeps it
+        without this check and "never" skips the stage.
+    point_gate_tolerance : float
+        Relative increase of the image data term that the check of "auto" tolerates.
+    point_refinements : int
+        Additional halvings of the lattice spacing for the point stage.
+    point_domain_level : int
+        Index of the domain level used by the point stage (0 is the coarsest).
+    point_sigma_start : float
+        Initial kernel width of the point likelihood, in cell spacings.
+    point_sigma_min : float
+        Smallest kernel width of the point likelihood, in cell spacings.
+    point_max_iter : int
+        Largest number of EM iterations.
+    point_tolerance : float
+        Stop when no cell moves by more than this between two iterations, in cell spacings.
+    outlier_weight_init : float
+        Initial weight of the outlier component. It stays fixed when no domains are used.
+    outlier_weight_prior : tuple of float
+        Parameters (a, b) of the Beta prior of the outlier weight.
+    label_noise_init : float
+        Initial label noise, the probability that a domain label carries no information.
+    learn_label_noise : bool
+        Update the label noise in every EM iteration.
+    smoothness_prior_shape : float
+        Shape of the Gamma prior of the smoothness. The mean of the prior follows from ``deformation_scale``.
+    learn_smoothness : bool
+        Update the smoothness in every EM iteration.
+    tears : bool
+        Let the bending penalty weaken locally, so that the field can tear.
+    tears_dof : float
+        Degrees of freedom of the tear weights; smaller values allow sharper tears.
+    min_neighbours, max_neighbours : int
+        Limits of the number of candidate source cells per target cell in the E-step.
+    fold_threshold : float
+        The prior is stiffened while the Jacobian determinant at a source cell is below this value; 0 is a fold.
+    deflate_information : bool
+        Divide the observed information by the spatial design effect of the residuals.
+    max_posterior_points : int
+        The posterior is computed on the finest lattice with at most this many control points.
+    use_domains : bool
+        Use the domain posteriors, if given. Otherwise only the positions of the cells are matched.
+    seed : int
+        Seed of RANSAC.
+    """
+
     # Rigid pre-alignment
-    scales: tuple[float, ...] | None = None         # bin sizes in coordinate units; None = 1/4, 1/8, 1/16 of the extent
+    scales: tuple[float, ...] | None = None
     min_bin_points: int = 16
     min_similarity: float = 0.0
     mutual_match: bool = True
-    ransac_min_samples: Optional[int] = None
+    ransac_min_samples: int | None = None
     ransac_iter: int = 2000
-    ransac_threshold: Optional[float] = 0.5
+    ransac_threshold: float | None = 0.5
     allow_scaling: bool = False
     weigh_voxel_count: bool = True
 
-    # Transformation model (as fractions of extent)
-    lattice_start: float = 0.25         # lattice spacing at the first level
-    deformation_scale: float = 0.01     # expected deformation amplitude after affine
-    magnitude_scale: float = 0.25       # ridge prior on displacement
-    max_control_points: int = 1600      # cap on the lattice size (memory AND time)
+    # Transformation model
+    lattice_start: float = 0.25
+    deformation_scale: float = 0.01
+    magnitude_scale: float = 0.25
+    max_control_points: int = 1600
 
-    # Stage A - Image likelihood
-    schedule: str = "auto"              # "auto": levels derived from cell spacing; "fixed": image_* below
-    image_sigma_start: float = 0.08     # first blur width
-    image_sigma_floor: float = 2.5      # finest blur width in cell spacings (auto scheduled)
-    lattice_per_sigma: float = 4.0      # target lattice spacing / blur width (auto scheduled)
-    image_max_domain_level: int = 1     # finest domain hierarchy used by image stage (auto scheduled)
-    image_sigmas: tuple[float,...] = (0.08, 0.04)   # fixed schedule: blur widths (as fraction of extent)
-    image_refinements: tuple[int,...] = (0, 1)      # fixed schedule: lattice halvings per level
-    image_domain_levels: tuple[int,...] = (0, 1)    # fixed schedule: domain hierarchy level per image level
-    image_min_sigma: float = 2.0        # fixed schedule: never blur less than this many cell spacings
-    affine_stage: bool = True           # global affine fit (image likelihood) before the B-spline levels
-    affine_replaces_first_level: bool = True        # coarsest level firs only the affine map (no B-spline update)
-    pixels_per_sigma: float = 2.0       
-    image_max_iter: int = 100           
-    image_outer: int = 3                # alternative there <-> (tau^2)
-    image_dof: float = 4.0              # student-t pixel noise (robust to missing tisue); None = Gaussian
+    # Stage A: image likelihood
+    schedule: str = "auto"
+    image_sigma_start: float = 0.08
+    image_sigma_floor: float = 2.5
+    lattice_per_sigma: float = 4.0
+    image_max_domain_level: int = 1
+    image_sigmas: tuple[float, ...] = (0.08, 0.04)
+    image_refinements: tuple[int, ...] = (0, 1)
+    image_domain_levels: tuple[int, ...] = (0, 1)
+    image_min_sigma: float = 2.0
+    affine_stage: bool = True
+    affine_replaces_first_level: bool = True
+    pixels_per_sigma: float = 2.0
+    image_max_iter: int = 100
+    image_outer: int = 3
+    image_dof: float | None = 4.0
+    image_precondition: str | None = "level"
 
-    image_precondition: str | None = "level"        # Gauss-Newton preconditioner: "level" = built once per blur width,
-                                                    # "outer" = rebuilt at every alternation; None = plain L-BFGS
-
-    # Stage A - Toggles for hard inputs
-    rotation_search: bool = False       # exhaustive rotation search before the affine stage
-    rotation_range: float = 90.0        # scanned angles [-range; +range] degrees
-    rotation_step: float = 1.0          # angular step of the scan (degrees)
-    prior_on_residual: bool | None = None   # centre the priors on the global map
-    overlap_mask: bool = False          # image likelihood only inside the region imaged in both sections
-    overlap_dilation: float = 2.0       # dilation of the overlap mask (blur widths)
-    auto_deformation_scale: tuple | None = None # candidate deformation scales chosen by held-out likelihood
-    auto_holdout: float = 0.1           # fraction of target blocks (or cells) held out
-    auto_holdout_block: float | None = 0.08 # block size (as fraction of extent); None = random cells
+    # Stage A: options for difficult inputs
+    rotation_search: bool = False
+    rotation_range: float = 90.0
+    rotation_step: float = 1.0
+    prior_on_residual: bool | None = None
+    overlap_mask: bool = False
+    overlap_dilation: float = 2.0
+    auto_deformation_scale: tuple[float, ...] | None = None
+    auto_holdout: float = 0.1
+    auto_holdout_block: float | None = 0.08
     auto_seed: int = 42
 
-    # Stage B - Point likelihood
-    point_mode: str = "auto"            # "auto": keep stage B only if it does not degrade finest image fit
-    point_gate_tol: float = 0.10        # tolerated relative increase of the image data term
-    point_refinements: int = 0          # extra lattice halvings for the point stage
-    point_domain_level: int = 1         # domain level used by point stage
-    point_sigma_start: float = 2.0      # initial sigma in cell spacings
-    point_sigma_min: float = 0.5        # floor for sigma in cell spacings
-    point_max_iter: int = 25            
-    point_tol: float = 0.01             # stop when the largest displacement change < tol * spacing
+    # Stage B: point likelihood
+    point_mode: str = "auto"
+    point_gate_tolerance: float = 0.10
+    point_refinements: int = 0
+    point_domain_level: int = 1
+    point_sigma_start: float = 2.0
+    point_sigma_min: float = 0.5
+    point_max_iter: int = 25
+    point_tolerance: float = 0.01
 
-    w_init: float = 0.05                
-    w_prior: tuple[float,float] = (1.0, 10.0)       # Beta(a, b) prior on the outlier weight
+    outlier_weight_init: float = 0.05
+    outlier_weight_prior: tuple[float, float] = (1.0, 10.0)
 
-    nu_init: float = 0.2
-    learn_nu: bool = True
+    label_noise_init: float = 0.2
+    learn_label_noise: bool = True
 
-    alpha_prior_shape: float = 1.0
-    learn_alpha: bool = True
+    smoothness_prior_shape: float = 1.0
+    learn_smoothness: bool = True
 
     tears: bool = False
     tears_dof: float = 1.0
 
-    k_min: int = 8
-    k_max: int = 64
+    min_neighbours: int = 8
+    max_neighbours: int = 64
 
     fold_threshold: float = 0.1
 
     # Posterior
-    deflate_information: bool = True                # divice the observed information by the spatial design effect
-    max_posterior_points: int = 1200                # posterior on the finest lattice levels with at most this many points
+    deflate_information: bool = True
+    max_posterior_points: int = 1200
     use_domains: bool = True
 
     # General
@@ -138,27 +331,78 @@ class PairwiseConfig:
 
 @dataclass
 class StackConfig:
-    """Parameters of :func:`manta.assemble` (stack assembly)."""
-    
+    """
+    Parameters of the stack assembly, :func:`manta.reconstruction.stack.assemble`.
+
+    Attributes
+    ----------
+    n_iter : int
+        Iterations over the fields, the precisions and the pair weights.
+    n_samples : int
+        Posterior samples drawn in every iteration; those of the last one are returned.
+    artefact_scale : float
+        Expected amplitude of the sectioning artefacts, as a fraction of the extent.
+    ridge_scale : float or None
+        Prior standard deviation of the artefact displacement of a control point, as a fraction of the extent. None
+        uses ``artefact_scale``, and so does ``auto_scales``.
+    learn_ridge : bool
+        Learn the ridge precision of the artefacts as well. With robust pair weights it can grow until the artefacts
+        vanish; affine artefacts carry no bending energy, so the ridge is their only prior.
+    anatomy_scale : float
+        Expected amplitude of the anatomical displacement along the stack, as a fraction of the extent.
+    anatomy_spatial : float
+        Bending precision of the anatomy relative to the initial bending precision of the artefacts.
+    pair_dof : float
+        Degrees of freedom of the robust pair weights; smaller values downweight inconsistent pairs more.
+    robust : bool
+        Use robust pair weights. Otherwise all pairs have weight 1.
+    auto_scales : bool
+        Estimate the artefact scale from the second differences of adjacent pair fields.
+    calibrate : bool
+        Inflate the posterior samples by the dispersion of the pair misfit.
+    solver : {"lu", "cg"}
+        Sparse LU factorisation, or preconditioned conjugate gradients, which need less memory.
+    information_tolerance : float
+        Entries of a pair information matrix below this fraction of its largest diagonal entry are dropped.
+    learn_precisions : bool
+        Learn the precisions of the artefacts and the anatomy.
+    seed : int
+        Seed of the posterior samples.
+    """
+
     n_iter: int = 5
     n_samples: int = 8
-    artefact_scale: float = 0.02        # expected artefact amplitude (as fraction of extent) -> beta
-    ridge_scale: float | None = None    # prior scale of the artefact magnitude (as fraction of extent); None = artefact_scale
-    learn_ridge: bool = False           # learn beta0 by CAVI (off: with robust pair weights it can collapse u -> 0;
-                                        # affne/rigid artefacts carry no bending energy, so beta0 is their only prior)
-    anatomy_scale: float = 0.05         # expected anatomical displacement along the stack -> eta
-    anatomy_spatial: float = 0.1        # spatial smoothness of anatomy relative to beta
-    pair_dof: float = 4.0               # nu_pof the robust pair weights
+    artefact_scale: float = 0.02
+    ridge_scale: float | None = None
+    learn_ridge: bool = False
+    anatomy_scale: float = 0.05
+    anatomy_spatial: float = 0.1
+    pair_dof: float = 4.0
     robust: bool = True
-    auto_scales: bool = False           # REFINEMENT: artefact scale from the second differences of adjacent pair fields
-    calibrate: bool = False             # REFINEMENT: inflate posterior samples by the pair-misfit dispersion
-    solver: str = "lu"                  # REFINEMENT: "cg" = preconditioned conjugate gradients (memory-light)
-    info_tol: float = 1e-3              # drop information entries below info_tol * max|diag|
-    learn: bool = True
+
+    # Refinements
+    auto_scales: bool = False
+    calibrate: bool = False
+    solver: str = "lu"
+
+    information_tolerance: float = 1e-3
+    learn_precisions: bool = True
 
     seed: int = 42
 
 
-def config_to_dict(cfg) -> dict:
-    """Plain-dict view of a configuration."""
-    return asdict(cfg)
+def config_to_dict(config) -> dict[str, Any]:
+    """
+    Fields of a configuration as a dictionary.
+
+    Parameters
+    ----------
+    config : RepresentationConfig, DomainConfig, PairwiseConfig or StackConfig
+        Configuration to convert.
+
+    Returns
+    -------
+    dict
+        Values by field name, in the order of the fields.
+    """
+    return asdict(config)

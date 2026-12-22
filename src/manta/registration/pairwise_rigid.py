@@ -1,7 +1,14 @@
+"""
+Rigid alignment of a source section onto a target section from matched tissue bins.
+
+Both sections are divided into square bins. Bins with similar mean embeddings are matched and a rigid transform is
+fitted to the matched bin centroids with RANSAC. This is repeated with smaller bins, each pass starting from the
+transform found so far.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 import numpy as np
 
@@ -14,24 +21,25 @@ from ..utils import check_random_state
 
 def _apply_transform(
     coords: np.ndarray,
-    R: np.ndarray,
-    t: np.ndarray,
-    s: float
+    rotation: np.ndarray,
+    translation: np.ndarray,
+    scale: float
 ) -> np.ndarray:
-    pts = np.asarray(coords, dtype=float)
-    return (s * (R @ pts.T)).T + t
+    """Positions scale * rotation @ x + translation of all rows x of ``coords``."""
+    points = np.asarray(coords, dtype=float)
+    return (scale * (rotation @ points.T)).T + translation
 
 
-def _bin_sizes(source: np.ndarray, target: np.ndarray, cfg: PairwiseConfig) -> list[float]:
+def _bin_sizes(source_coords: np.ndarray, target_coords: np.ndarray, config: PairwiseConfig) -> list[float]:
     """
-    Bin sizes of the rigid passes, coarse to fine: ``cfg.scales``, or 1/4, 1/8 and 1/16 of the tissue extent.
+    Bin sizes of the rigid passes, coarse to fine: ``config.scales``, or 1/4, 1/8 and 1/16 of the tissue extent.
 
     The extent is the larger bounding-box side of the two sections, each measured on its own because the sections
     can be far apart before the alignment.
     """
-    if cfg.scales is not None:
-        return sorted(cfg.scales, reverse=True)
-    extent = max(float(np.ptp(points, axis=0).max()) for points in (source, target))
+    if config.scales is not None:
+        return sorted(config.scales, reverse=True)
+    extent = max(float(np.ptp(points, axis=0).max()) for points in (source_coords, target_coords))
     return [extent / 4, extent / 8, extent / 16]
 
 
@@ -39,118 +47,125 @@ def _voxelize(
     coords: np.ndarray,
     bin_size: float
 ) -> tuple[np.ndarray, np.ndarray]:
+    """Integer bin index of every cell and the lower corner of the bins."""
     origin = coords.min(axis=0)
-    voxel_idx = np.floor((coords - origin) / bin_size).astype(np.int64)
-    
-    return voxel_idx, origin
+    voxel_index = np.floor((coords - origin) / bin_size).astype(np.int64)
+    return voxel_index, origin
 
 
 def _aggregate(
     coords: np.ndarray,
-    X: np.ndarray,
+    embedding: np.ndarray,
     bin_size: float,
-    cfg: PairwiseConfig
+    config: PairwiseConfig
 ) -> dict[str, Any]:
-    voxel_idx, origin = _voxelize(coords, bin_size)
-    keys, inverse, counts = np.unique(voxel_idx, axis=0, return_inverse=True, return_counts=True)
+    """Mean embedding (``X``), centroid and cell count of every bin with at least ``config.min_bin_points`` cells."""
+    voxel_index, origin = _voxelize(coords, bin_size)
+    keys, inverse, counts = np.unique(voxel_index, axis=0, return_inverse=True, return_counts=True)
     n_voxels = keys.shape[0]
 
-    expr_sum = np.zeros((n_voxels, X.shape[1]))
+    embedding_sum = np.zeros((n_voxels, embedding.shape[1]))
     coords_sum = np.zeros((n_voxels, coords.shape[1]))
 
-    np.add.at(expr_sum, inverse, X)
+    np.add.at(embedding_sum, inverse, embedding)
     np.add.at(coords_sum, inverse, coords)
 
-    expr_mean = expr_sum / counts[:, None]
+    embedding_mean = embedding_sum / counts[:, None]
     coords_mean = coords_sum / counts[:, None]
 
-    mask = counts >= cfg.min_bin_points
+    filled = counts >= config.min_bin_points
 
     return {
-        "keys": keys[mask],
-        "X": expr_mean[mask],
-        "centroid": coords_mean[mask],
-        "counts": counts[mask].astype(float),
+        "keys": keys[filled],
+        "X": embedding_mean[filled],
+        "centroid": coords_mean[filled],
+        "counts": counts[filled].astype(float),
         "origin": origin
     }
 
 
 def _match_voxels(
-    source_X: np.ndarray,
-    target_X: np.ndarray,
-    cfg: PairwiseConfig
-) -> tuple[np.ndarray,...]:
-    # No voxel with enough cells in one of the sections
-    if len(source_X) == 0 or len(target_X) == 0:
+    source_embedding: np.ndarray,
+    target_embedding: np.ndarray,
+    config: PairwiseConfig
+) -> tuple[np.ndarray, ...]:
+    """Match every source bin to the most similar target bin: (source index, target index, cosine similarity)."""
+    # No bin with enough cells in one of the sections
+    if len(source_embedding) == 0 or len(target_embedding) == 0:
         return np.empty(0, int), np.empty(0, int), np.empty(0)
 
-    # Normalize expression for easy comparison
-    src_X = source_X / (np.linalg.norm(source_X, axis=1, keepdims=True) + 1e-12)
-    tgt_X = target_X / (np.linalg.norm(target_X, axis=1, keepdims=True) + 1e-12)
+    # Unit length, so that the product below is the cosine similarity
+    source_unit = source_embedding / (np.linalg.norm(source_embedding, axis=1, keepdims=True) + 1e-12)
+    target_unit = target_embedding / (np.linalg.norm(target_embedding, axis=1, keepdims=True) + 1e-12)
 
-    sim = src_X @ tgt_X.T
-    src_to_tgt = np.argmax(sim, axis=1)
+    similarity = source_unit @ target_unit.T
+    best_target = np.argmax(similarity, axis=1)
 
-    if cfg.mutual_match:
-        tgt_to_src = np.argmax(sim, axis=0)
-        is_mutual = tgt_to_src[src_to_tgt] == np.arange(src_X.shape[0])
-        src_idx = np.where(is_mutual)[0]
+    if config.mutual_match:
+        best_source = np.argmax(similarity, axis=0)
+        is_mutual = best_source[best_target] == np.arange(source_unit.shape[0])
+        source_index = np.where(is_mutual)[0]
     else:
-        src_idx = np.arange(src_X.shape[0])
+        source_index = np.arange(source_unit.shape[0])
 
-    tgt_idx = src_to_tgt[src_idx]
-    sims = sim[src_idx, tgt_idx]
-    mask = sims >= cfg.min_similarity
+    target_index = best_target[source_index]
+    match_similarity = similarity[source_index, target_index]
+    keep = match_similarity >= config.min_similarity
 
-    return src_idx[mask], tgt_idx[mask], sims[mask]
+    return source_index[keep], target_index[keep], match_similarity[keep]
 
 
 def _kabsch_umeyama(
     source: np.ndarray,
     target: np.ndarray,
-    cfg: PairwiseConfig,
-    weights: Optional[np.ndarray] = None,
+    config: PairwiseConfig,
+    weights: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, float]:
+    """Weighted least-squares rotation, translation and scale (1 unless ``config.allow_scaling``) of point pairs."""
     assert source.shape == target.shape
 
-    N, d = source.shape
+    n_points, n_dims = source.shape
 
     if weights is None:
-        w = np.ones(N)
+        weights = np.ones(n_points)
     else:
-        w = np.asarray(weights, dtype=float)
-    w = w / w.sum()
+        weights = np.asarray(weights, dtype=float)
+    weights = weights / weights.sum()
 
-    mu_src = (w[:, None] * source).sum(axis=0)
-    mu_tgt = (w[:, None] * target).sum(axis=0)
+    source_mean = (weights[:, None] * source).sum(axis=0)
+    target_mean = (weights[:, None] * target).sum(axis=0)
 
-    src_c = source - mu_src
-    tgt_c = target - mu_tgt
+    source_centred = source - source_mean
+    target_centred = target - target_mean
 
-    cov = (tgt_c * w[:, None]).T @ src_c
-    U, D, Vt = np.linalg.svd(cov)
-    S = np.eye(d)
+    cross_covariance = (target_centred * weights[:, None]).T @ source_centred
+    left_vectors, singular_values, right_vectors = np.linalg.svd(cross_covariance)
 
-    if np.linalg.det(U) * np.linalg.det(Vt) < 0:
-        S[-1, -1] = -1
+    # Flip the last axis if the best orthogonal matrix would be a reflection
+    axis_signs = np.eye(n_dims)
+    if np.linalg.det(left_vectors) * np.linalg.det(right_vectors) < 0:
+        axis_signs[-1, -1] = -1
 
-    R = U @ S @ Vt
+    rotation = left_vectors @ axis_signs @ right_vectors
 
-    if cfg.allow_scaling:
-        var_src = (w[:, None] * src_c ** 2).sum()
-        s = float(np.trace(np.diag(D) @ S) / var_src) if var_src  > 0 else 1.0
+    if config.allow_scaling:
+        source_variance = (weights[:, None] * source_centred ** 2).sum()
+        scale = (float(np.trace(np.diag(singular_values) @ axis_signs) / source_variance)
+                 if source_variance > 0 else 1.0)
     else:
-        s = 1.0
+        scale = 1.0
 
-    t = mu_tgt - s * (R @ mu_src)
-    return R, t, s
-   
+    translation = target_mean - scale * (rotation @ source_mean)
+    return rotation, translation, scale
+
 
 @dataclass
 class RansacResult:
-    R: np.ndarray
-    t: np.ndarray
-    s: float
+    """Transform fitted to the inliers of one pass, the inlier mask and the settings of the search."""
+
+    rotation: np.ndarray
+    translation: np.ndarray
+    scale: float
     inliers: np.ndarray
     n_iters: int
     threshold: float
@@ -160,47 +175,54 @@ def _ransac(
     source: np.ndarray,
     target: np.ndarray,
     bin_size: float,
-    cfg: PairwiseConfig,
-    weights: Optional[np.ndarray] = None,
+    config: PairwiseConfig,
+    weights: np.ndarray | None = None,
 ) -> RansacResult:
-    assert source.shape == target.shape
-    
-    N, d = source.shape
-    generator = check_random_state(cfg.seed)
+    """
+    Rigid transform of matched points that ignores wrong matches.
 
-    min_samples = cfg.ransac_min_samples
-    if cfg.ransac_min_samples is None:
-        min_samples = d + 1
-    if N < min_samples:
+    The transform is fitted to random minimal samples. The largest set of matches with a residual below
+    ``config.ransac_threshold`` bin sizes gives the final, weighted fit.
+    """
+    assert source.shape == target.shape
+
+    n_matches, n_dims = source.shape
+    rng = check_random_state(config.seed)
+
+    min_samples = config.ransac_min_samples
+    if config.ransac_min_samples is None:
+        min_samples = n_dims + 1
+    if n_matches < min_samples:
         raise ValueError(
-            f"need >= {min_samples} correspondences, got {N}"
+            f"need >= {min_samples} correspondences, got {n_matches}"
         )
 
-    if cfg.ransac_threshold is None:
+    # Without a configured threshold: a tenth of the median distance of the target points to their mean
+    if config.ransac_threshold is None:
         spread = np.linalg.norm(target - target.mean(axis=0), axis=1)
         threshold = 0.1 * float(np.median(spread)) if np.median(spread) > 0 else 1.0
     else:
-        threshold = cfg.ransac_threshold * bin_size
+        threshold = config.ransac_threshold * bin_size
 
-    w_full = np.ones(N) if weights is None else np.asarray(weights, dtype=float)
+    weights = np.ones(n_matches) if weights is None else np.asarray(weights, dtype=float)
     best_inliers = None
     best_count = -1
 
-    for _ in range(cfg.ransac_iter):
-        sample = generator.choice(N, size=min_samples, replace=False)
+    for _ in range(config.ransac_iter):
+        sample = rng.choice(n_matches, size=min_samples, replace=False)
 
         try:
-            R, t, s = _kabsch_umeyama(
+            rotation, translation, scale = _kabsch_umeyama(
                 source=source[sample],
                 target=target[sample],
-                cfg=cfg,
+                config=config,
                 weights=None
             )
         except np.linalg.LinAlgError:
             continue
 
-        pred = _apply_transform(source, R, t, s)
-        residuals = np.linalg.norm(pred - target, axis=1)
+        predicted = _apply_transform(source, rotation, translation, scale)
+        residuals = np.linalg.norm(predicted - target, axis=1)
         inliers = residuals < threshold
         count = int(inliers.sum())
 
@@ -210,120 +232,147 @@ def _ransac(
 
     if best_inliers is None or best_inliers.sum() < min_samples:
         raise RuntimeError(
-            f"RANSAC failed to find consistent inlier set."
-            f"(best consensus = {best_count}/{N}, need >= {min_samples})"
+            f"RANSAC failed to find a consistent inlier set "
+            f"(best consensus = {best_count}/{n_matches}, need >= {min_samples})"
         )
 
-    R, t, s = _kabsch_umeyama(
+    rotation, translation, scale = _kabsch_umeyama(
         source=source[best_inliers],
         target=target[best_inliers],
-        cfg=cfg,
-        weights=w_full[best_inliers]
+        config=config,
+        weights=weights[best_inliers]
     )
 
     return RansacResult(
-        R=R,
-        t=t,
-        s=s,
+        rotation=rotation,
+        translation=translation,
+        scale=scale,
         inliers=best_inliers,
-        n_iters=cfg.ransac_iter,
+        n_iters=config.ransac_iter,
         threshold=threshold
     )
 
 
 def align_rigid(
-    source: np.ndarray,
-    target: np.ndarray,
+    source_coords: np.ndarray,
+    target_coords: np.ndarray,
     source_embedding: np.ndarray,
     target_embedding: np.ndarray,
-    cfg: PairwiseConfig | None = None,
+    config: PairwiseConfig | None = None,
     verbose: bool = True
 ) -> RigidAlignment:
-    cfg = cfg or PairwiseConfig()
-    d: int = int(np.asarray(source.shape[1]))
-    R_total = np.eye(d)
-    t_total = np.zeros(d)
-    s_total = 1.0
+    """
+    Align a source section rigidly onto a target section.
+
+    Parameters
+    ----------
+    source_coords, target_coords : (n_source, 2), (n_target, 2) arrays
+        Cell positions in the same units. The sections may be far apart and rotated.
+    source_embedding, target_embedding : (n_source, n_features), (n_target, n_features) arrays
+        Features of the cells in a space shared by both sections, for example the concatenated components returned
+        by :func:`manta.fit_joint_representation`.
+    config : PairwiseConfig, optional
+        Settings; the rigid alignment uses the fields of the group "Rigid pre-alignment" and ``seed``.
+    verbose : bool
+        Show a progress bar.
+
+    Returns
+    -------
+    RigidAlignment
+        ``source_transformed`` are the aligned source positions. Passes with too few matches or without a consistent
+        set of matches are skipped and reported in ``history``; if all are skipped, the transform is the identity.
+
+    Notes
+    -----
+    For every bin size, from coarse to fine, the cells are averaged in square bins, bins are matched by the cosine
+    similarity of their mean embeddings, and the transform is fitted to the centroids of the matches with RANSAC. The
+    transforms of the passes are composed.
+
+    Examples
+    --------
+    >>> rigid = manta.align_rigid(source_coords, target_coords, source_embedding, target_embedding)
+    >>> aligned = rigid.transform()
+    """
+    config = config or PairwiseConfig()
+    n_dims = source_coords.shape[1]
+    rotation = np.eye(n_dims)
+    translation = np.zeros(n_dims)
+    scale = 1.0
 
     history: list[dict[str, Any]] = []
-    last_inlier_pair = None
+    inlier_matches = None
 
-    for bin_size in tqdm(_bin_sizes(source, target, cfg), desc="Rigid alignment", disable=not verbose):
-        # Apply current transform
-        src_transformed = _apply_transform(source.copy(), R_total, t_total, s_total)
+    for bin_size in tqdm(_bin_sizes(source_coords, target_coords, config), desc="Rigid alignment", disable=not verbose):
+        # Apply the transform found so far
+        moved_source = _apply_transform(source_coords, rotation, translation, scale)
 
-        # Voxelize (transformed) source/target
-        s_agg = _aggregate(src_transformed, source_embedding, bin_size, cfg)
-        t_agg = _aggregate(target, target_embedding, bin_size, cfg)
+        # Average the cells of each section in bins
+        source_bins = _aggregate(moved_source, source_embedding, bin_size, config)
+        target_bins = _aggregate(target_coords, target_embedding, bin_size, config)
 
-        # Match
-        src_idx, tgt_idx, sims = _match_voxels(s_agg["X"], t_agg["X"], cfg)
+        # Match bins with similar embeddings
+        source_index, target_index, similarity = _match_voxels(source_bins["X"], target_bins["X"], config)
+        n_matches = int(len(source_index))
 
-        if len(src_idx) < d + 1:
+        if n_matches < n_dims + 1:
             history.append(
                 {
                     "scale": bin_size,
                     "status": "skipped; too few matches",
-                    "n_matches": int(len(src_idx))
+                    "n_matches": n_matches
                 }
             )
             continue
 
-        src_pts = s_agg["centroid"][src_idx]
-        tgt_pts = t_agg["centroid"][tgt_idx]
+        matched_source = source_bins["centroid"][source_index]
+        matched_target = target_bins["centroid"][target_index]
         match_weights = None
-        if cfg.weigh_voxel_count:
-            match_weights = np.minimum(s_agg["counts"][src_idx], t_agg["counts"][tgt_idx])
+        if config.weigh_voxel_count:
+            match_weights = np.minimum(source_bins["counts"][source_index], target_bins["counts"][target_index])
 
         try:
-            result = _ransac(
-                source=src_pts,
-                target=tgt_pts,
+            fit = _ransac(
+                source=matched_source,
+                target=matched_target,
                 bin_size=bin_size,
-                cfg=cfg,
+                config=config,
                 weights=match_weights
             )
-        except RuntimeError as e:
-            result = None
+        except RuntimeError as error:
             history.append(
                 {
                     "scale": bin_size,
-                    "status": f"failed: {e}",
-                    "n_matches": int(len(src_idx))
+                    "status": f"failed: {error}",
+                    "n_matches": n_matches
                 }
             )
-
-        if result is None:
             continue
 
-        # Compose delta (fit on already-transformed points) onto the running total
-        R_total, t_total, s_total = (
-            result.R @ R_total,
-            result.s * (result.R @ t_total) + result.t,
-            result.s * s_total
+        # The fit applies to the already moved source: compose it with the transform found so far
+        rotation, translation, scale = (
+            fit.rotation @ rotation,
+            fit.scale * (fit.rotation @ translation) + fit.translation,
+            fit.scale * scale
         )
 
-        last_inlier_pair = (src_pts[result.inliers], tgt_pts[result.inliers])
+        inlier_matches = (matched_source[fit.inliers], matched_target[fit.inliers])
         history.append(
             {
                 "scale": bin_size,
                 "status": "ok",
-                "n_matches": int(len(src_idx)),
-                "n_inliers": int(result.inliers.sum()),
-                "inlier_ratio": float(result.inliers.mean()),
-                "mean_cosine_sim_inliers": float(sims[result.inliers].mean())
+                "n_matches": n_matches,
+                "n_inliers": int(fit.inliers.sum()),
+                "inlier_ratio": float(fit.inliers.mean()),
+                "mean_cosine_sim_inliers": float(similarity[fit.inliers].mean())
             }
         )
 
-    original_pts = source.copy()
-    aligned_pts = _apply_transform(source, R_total, t_total, s_total)
-
     return RigidAlignment(
-        R=R_total,
-        t=t_total,
-        s=s_total,
-        source_original=original_pts,
-        source_transformed=aligned_pts,
+        rotation=rotation,
+        translation=translation,
+        scale=scale,
+        source_coords=source_coords.copy(),
+        source_transformed=_apply_transform(source_coords, rotation, translation, scale),
         history=history,
-        last_inlier_pair=last_inlier_pair
+        inlier_matches=inlier_matches
     )

@@ -22,52 +22,62 @@ def _observed_information(
 
     Parameters
     ----------
-    source_coords : (N_A, 2) source positions x_i (the B-spline basis is evaluated here).
-    target_coords : (N_B, 2) target positions y_j.
-    warped_source : (N_A, 2) warped source positions phi_i.
-    lattice : lattice of the posterior.
-    neighbours, responsibilities : (N_B, k) candidate source cells of every target cell and their q_ij.
-    sigma : kernel width.
+    source_coords : (n_source, 2) array
+        Source positions x_i, where the B-spline basis is evaluated.
+    target_coords : (n_target, 2) array
+        Target positions y_j.
+    warped_source : (n_source, 2) array
+        Warped source positions phi_i.
+    lattice : Lattice
+        Lattice of the posterior.
+    neighbours, responsibilities : (n_target, n_neighbours) arrays
+        Candidate source cells of every target cell and their responsibilities q_ij.
+    sigma : float
+        Kernel width.
 
     Returns
     -------
-    (2P, 2P) symmetric matrix, x-components first.
+    (2 n_control, 2 n_control) array
+        Symmetric matrix, x-components first.
     """
-    n_control = lattice.P
-    n_target, k = neighbours.shape
-    basis_cols, basis_vals = lattice.basis_cols_vals(source_coords)
+    n_control = lattice.n_control
+    n_target, n_neighbours = neighbours.shape
+    basis_columns, basis_values = lattice.basis_entries(source_coords)
     basis = lattice.basis(source_coords)
-    sigma2 = sigma ** 2
-    residuals = target_coords[:, None, :] - warped_source[neighbours]       # (N_B, k, 2): y_j - phi_i
+    kernel_variance = sigma ** 2
+    # y_j - phi_i for every candidate pair, (n_target, n_neighbours, 2)
+    residuals = target_coords[:, None, :] - warped_source[neighbours]
     flat_neighbours = neighbours.ravel()
 
     # Complete-data information: B^T diag(n) B / sigma^2 per component
     matched_mass = np.bincount(flat_neighbours, responsibilities.ravel(), len(source_coords))
-    complete_information = (basis.T @ sp.diags(matched_mass) @ basis) / sigma2
+    complete_information = (basis.T @ sp.diags(matched_mass) @ basis) / kernel_variance
 
     # Second moments E_q[score score^T] for the component pairs (x, x), (x, y), (y, y)
     second_moments = {}
     for a in range(2):
         for b in range(a, 2):
             weights = np.bincount(
-                flat_neighbours, (responsibilities * residuals[:, :, a] * residuals[:, :, b]).ravel(), len(source_coords)
+                flat_neighbours, (responsibilities * residuals[:, :, a] * residuals[:, :, b]).ravel(),
+                len(source_coords)
             )
-            second_moments[(a, b)] = (basis.T @ sp.diags(weights) @ basis) / sigma2 ** 2
+            second_moments[(a, b)] = (basis.T @ sp.diags(weights) @ basis) / kernel_variance ** 2
 
-    # sum_j E_q[score_j] E_q[score_j]^T, accumulated as V^T V in chunks of target cells (memory O(chunk * k * 16))
+    # sum_j E_q[score_j] E_q[score_j]^T, accumulated as V^T V in chunks of target cells;
+    # the memory grows with chunk * n_neighbours * 16
     expected_score_outer = np.zeros((2 * n_control, 2 * n_control))
-    chunk = max(1, 400000 // max(k * 16, 1))
+    chunk = max(1, 400000 // max(n_neighbours * 16, 1))
     for start in range(0, n_target, chunk):
         rows = slice(start, min(n_target, start + chunk))
         n_rows = rows.stop - rows.start
-        row_index = np.repeat(np.arange(n_rows), k * 16)
-        col_index = basis_cols[neighbours[rows]].reshape(-1)
+        row_index = np.repeat(np.arange(n_rows), n_neighbours * 16)
+        column_index = basis_columns[neighbours[rows]].reshape(-1)
         component_blocks = []
         for a in range(2):
             values = (
-                (responsibilities[rows] * residuals[rows, :, a])[:, :, None] * basis_vals[neighbours[rows]]
-            ).reshape(-1) / sigma2
-            component_blocks.append(sp.csr_matrix((values, (row_index, col_index)), shape=(n_rows, n_control)))
+                (responsibilities[rows] * residuals[rows, :, a])[:, :, None] * basis_values[neighbours[rows]]
+            ).reshape(-1) / kernel_variance
+            component_blocks.append(sp.csr_matrix((values, (row_index, column_index)), shape=(n_rows, n_control)))
         expected_score = sp.hstack(component_blocks).tocsr()
         expected_score_outer += (expected_score.T @ expected_score).toarray()
 
@@ -96,7 +106,7 @@ def _design_effect(
     Cells are grouped in square blocks of side ``block_size``. Under independence the variance of a block mean is
     the cell variance divided by the block's effective size; the ratio of the observed to this expected variance
     (averaged over blocks and components) is the factor by which spatially correlated residuals inflate the
-    information (Kish design effect). Returns max(1, deff).
+    information (Kish design effect). It is at least 1; with fewer than 50 matched cells it is not estimated (1).
     """
     keep = matched_mass > 0.2 * matched_mass.mean()
     if keep.sum() < 50:
@@ -117,9 +127,9 @@ def _design_effect(
     # Observed vs. expected variance of the block means, per component
     ratios = []
     for component in range(2):
-        r = residuals[:, component]
-        block_mean = np.bincount(block_label, weights * r) / block_weight
-        grand_mean = np.sum(weights * r) / weights.sum()
-        variance = np.sum(weights * (r - grand_mean) ** 2) / weights.sum()
+        residual = residuals[:, component]
+        block_mean = np.bincount(block_label, weights * residual) / block_weight
+        grand_mean = np.sum(weights * residual) / weights.sum()
+        variance = np.sum(weights * (residual - grand_mean) ** 2) / weights.sum()
         ratios.append(np.mean(effective_size[usable] * (block_mean[usable] - grand_mean) ** 2) / max(variance, 1e-300))
     return float(max(1.0, np.mean(ratios)))

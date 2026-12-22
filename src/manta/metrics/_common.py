@@ -1,22 +1,30 @@
+"""Helpers shared by the metrics."""
 import numpy as np
 
-from scipy.spatial import cKDTree # type:ignore[import-not-found]
+from scipy.spatial import cKDTree  # type: ignore[import-not-found]
 
 
-def _grid_for(*clouds, step):
-    P = np.concatenate(clouds)
-    lo = P.min(0) - 2 * step
-    shape = tuple(np.ceil((P.max(0) + 2 * step - lo) / step).astype(int))
-    return lo, shape
+def _grid_for(*point_sets, step):
+    """Lower corner and shape of a grid of pixel size ``step`` that covers all point sets with a margin of 2 pixels."""
+    points = np.concatenate(point_sets)
+    lower = points.min(0) - 2 * step
+    shape = tuple(np.ceil((points.max(0) + 2 * step - lower) / step).astype(int))
+    return lower, shape
 
 
-def _jsd(P, Q, axis=-1):
-    M = 0.5 * (P + Q)
+def _jsd(first, second, axis=-1):
+    """Jensen-Shannon divergence (in bits) between two arrays of distributions along ``axis``."""
+    mixture = 0.5 * (first + second)
+
+    def divergence_from_mixture(distribution):
+        ratio = np.where(distribution > 0, distribution, 1) / np.where(mixture > 0, mixture, 1)
+        return np.where(distribution > 0, distribution * np.log2(ratio), 0.0).sum(axis)
+
     with np.errstate(divide="ignore", invalid="ignore"):
-        kl = lambda A: np.where(A > 0, A * np.log2(np.where(A > 0, A, 1) / np.where(M > 0, M, 1)), 0.0).sum(axis)
-        return 0.5 * kl(P) + 0.5 * kl(Q)
+        return 0.5 * divergence_from_mixture(first) + 0.5 * divergence_from_mixture(second)
 
 
 def _spacing(points):
-    d, _ = cKDTree(points).query(points, 2)
-    return float(np.median(d[:, 1]))
+    """Median distance of a point to its nearest neighbour."""
+    distances, _ = cKDTree(points).query(points, 2)
+    return float(np.median(distances[:, 1]))

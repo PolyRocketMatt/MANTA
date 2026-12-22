@@ -41,9 +41,14 @@ class Figure:
         Width in mm. The height follows from the panels.
     letters : bool or sequence of str
         Panel letters; True: a, b, c, ... if there is more than one panel.
-    ratios : relative widths of the columns.
-    colorbars : "right" or "bottom"
+    ratios : sequence of float, optional
+        Relative widths of the columns.
+    colorbars : {"right", "bottom"}
         Panels of a row ("right") or column ("bottom") that use the same colour scale share one colour bar.
+    gap : float
+        Space between the columns in mm, in addition to the room for labels and ticks.
+    max_height : float, optional
+        Largest total height of the panels in mm.
     scale : float
         Magnification of the finished figure, including its text and lines.
 
@@ -74,7 +79,21 @@ class Figure:
         return solve(self.rows, self.width, self.ratios, self.letters, self.colorbars, self.gap, self.max_height)
 
     def render(self, backend=None, scale: float | None = None) -> tuple[Any, list]:
-        """The native figure and one handle per panel (Matplotlib: axes; Plotly: names such as ``"x2y2"``)."""
+        """
+        Draw the figure with one backend.
+
+        Parameters
+        ----------
+        backend : str or Renderer, optional
+            Plotting backend (default: see :func:`set_plot_backend`).
+        scale : float, optional
+            Magnification (default: that of the figure; Plotly figures are enlarged further for the screen).
+
+        Returns
+        -------
+        figure, handles
+            The native figure and one handle per panel (Matplotlib: axes; Plotly: names such as ``"x2y2"``).
+        """
         renderer = get_plot_backend(backend)
         if scale is None:
             scale = self.scale * (SCREEN_SCALE if renderer.name == "plotly" else 1.0)
@@ -85,8 +104,22 @@ class Figure:
         """
         Write the figure once per format; HTML is drawn with Plotly, everything else with Matplotlib.
 
-        ``include_plotlyjs`` is passed to Plotly: True makes a self-contained file, "directory" shares one copy of
-        the library between all files of a folder.
+        Parameters
+        ----------
+        path : str or Path
+            File name without suffix.
+        formats : sequence of str
+            Suffixes of the files: "pdf", "svg", "png", "eps", "tif" or "html".
+        dpi : int
+            Resolution of images and of rasterised cells in vector files.
+        include_plotlyjs : bool or str
+            Passed to Plotly: True makes a self-contained file, "directory" shares one copy of the library between all
+            files of a folder.
+
+        Returns
+        -------
+        list of Path
+            The written files.
         """
         path = Path(path)
         formats = [f.lower().lstrip(".") for f in formats]
@@ -107,31 +140,57 @@ class Figure:
 
 
 def _letters(n: int) -> list[str]:
+    """Panel letters a, ..., z, aa, ab, ..."""
     alphabet = string.ascii_lowercase
     return [alphabet[i] if i < 26 else alphabet[i // 26 - 1] + alphabet[i % 26] for i in range(n)]
 
 
 # ---------------------------------------------------------------- plotting functions
+# added to the docstring of every plotting function
+_COMMON_DOC = """
+
+Returns
+-------
+matplotlib.axes.Axes, array of Axes, or plotly.graph_objects.Figure
+    With Matplotlib the axes (an array if there are several panels), with Plotly the figure.
+
+Other Parameters
+----------------
+ax, axes : matplotlib.axes.Axes, optional
+    Existing Matplotlib axes to draw into (one, or one per panel).
+backend : {"matplotlib", "plotly"}, optional
+    Plotting backend (default: see :func:`set_plot_backend`).
+width : float, optional
+    Width of a new figure in mm (default: 89 for one panel, 180 for several).
+"""
+
+
 def plot_function(build: Callable) -> Callable:
     """
     Turn a function that returns a Panel, a list of them (one row) or a list of rows into a plotting function.
 
-    The plotting function accepts the arguments of ``build`` and in addition
+    The plotting function accepts the arguments of ``build`` and in addition ``ax`` or ``axes`` (Matplotlib axes to draw
+    into: one, or one per panel), ``backend`` ("matplotlib" or "plotly") and ``width`` (of a new figure in mm). With
+    Matplotlib it returns the axes (one, or an array), with Plotly the figure. ``build`` itself is available as the
+    attribute ``panel``, for use in :class:`Figure`.
 
-    ax, axes : Matplotlib axes to draw into (one, or one per panel)
-    backend : "matplotlib" or "plotly" (default: see :func:`set_plot_backend`)
-    width : width of a new figure in mm (default: 89 for one panel, 180 for several)
+    Parameters
+    ----------
+    build : callable
+        Function that describes the panels.
 
-    With Matplotlib it returns the axes (one, or an array), with Plotly the figure. ``build`` itself is available as
-    the attribute ``panel``, for use in :class:`Figure`.
+    Returns
+    -------
+    callable
+        The plotting function.
     """
-    own = inspect.signature(build)
+    signature = inspect.signature(build)
 
     @functools.wraps(build)
     def plot(*args, ax=None, axes=None, backend=None, width: float | None = None, **kwargs):
-        given = next((a for a in args if isinstance(a, Axes)), None)                    # axes passed by position
-        if given is not None:
-            ax, args = given, tuple(a for a in args if a is not given)
+        positional_ax = next((arg for arg in args if isinstance(arg, Axes)), None)
+        if positional_ax is not None:
+            ax, args = positional_ax, tuple(arg for arg in args if arg is not positional_ax)
         target = ax if ax is not None else axes
         panels = build(*args, **kwargs)
         single = isinstance(panels, Panel)
@@ -153,8 +212,9 @@ def plot_function(build: Callable) -> Callable:
         return handles[0] if single else np.array(handles, dtype=object)
 
     extra = [inspect.Parameter(name, inspect.Parameter.KEYWORD_ONLY, default=None) for name in ("ax", "axes", "backend", "width")
-             if name not in own.parameters]
-    plot.__signature__ = own.replace(parameters=[*own.parameters.values(), *extra], return_annotation=inspect.Signature.empty)  # type: ignore
+             if name not in signature.parameters]
+    plot.__signature__ = signature.replace(parameters=[*signature.parameters.values(), *extra], return_annotation=inspect.Signature.empty)  # type: ignore
+    plot.__doc__ = (inspect.getdoc(build) or "") + _COMMON_DOC
     plot.panel = build                                                                  # type: ignore[attr-defined]
     return plot
 
@@ -178,8 +238,14 @@ def compose(panels, ncols: int = 3, panel_size: tuple[float, float] | None = Non
         Add panel letters a, b, c, ...
     titles : list of str, optional
         Titles overriding those set by the plotting functions.
+    backend : str or Renderer, optional
+        Plotting backend (default: see :func:`set_plot_backend`).
     width : float, optional
         Width of the figure in mm (default: 89 for one column, otherwise 180).
+    colorbars : {"right", "bottom"}
+        Position of shared colour bars, see :class:`Figure`.
+    **grid_kw
+        ``wspace`` and ``hspace`` are accepted but have no effect.
 
     Returns
     -------
@@ -203,7 +269,7 @@ def compose(panels, ncols: int = 3, panel_size: tuple[float, float] | None = Non
             function, kwargs = entry
             built = getattr(function, "panel", None)
             if built is None:
-                callbacks[len(flat)] = functools.partial(lambda f, k, ax: f(ax=ax, **k), function, kwargs)
+                callbacks[len(flat)] = functools.partial(lambda function, kwargs, ax: function(ax=ax, **kwargs), function, kwargs)
                 flat.append(Panel(kind="xy", aspect=1.0))
                 continue
             result = built(**kwargs)
@@ -233,23 +299,68 @@ def compose(panels, ncols: int = 3, panel_size: tuple[float, float] | None = Non
 
 # ---------------------------------------------------------------- helpers for hand-made Matplotlib figures
 def set_style(font_size: float = 7.0) -> None:
-    """Apply the theme to Matplotlib's global settings, so that hand-made plots match; sets the text size of all figures."""
+    """
+    Apply the theme to Matplotlib's global settings, so that hand-made plots match.
+
+    Parameters
+    ----------
+    font_size : float
+        Text size of all figures in points; ticks and legends are one point smaller, panel letters one point larger.
+    """
     theme = set_theme(text_size=float(font_size), small_size=float(font_size) - 1.0, letter_size=float(font_size) + 1.0)
     mpl.rcParams.update({**theme.rc(), "figure.dpi": 200 if font_size < 9 else 100})
 
 
 def panel_grid(nrows: int = 1, ncols: int = 1, panel_size=(4.0, 4.0), wspace: float = 0.25, hspace: float = 0.3, **subplots_kw):
-    """Matplotlib figure with a regular grid of axes (always a 2D array). Sizes in inches."""
+    """
+    Matplotlib figure with a regular grid of axes.
+
+    Parameters
+    ----------
+    nrows, ncols : int
+        Number of rows and columns.
+    panel_size : (float, float)
+        Width and height of a panel in inches.
+    wspace, hspace : float
+        Space between the panels as a fraction of their size.
+    **subplots_kw
+        Passed to ``matplotlib.pyplot.subplots``.
+
+    Returns
+    -------
+    fig, axes
+        The figure and an array (nrows, ncols) of its axes.
+    """
     return plt.subplots(nrows, ncols, figsize=(panel_size[0] * ncols, panel_size[1] * nrows), squeeze=False,
                         gridspec_kw=dict(wspace=wspace, hspace=hspace), **subplots_kw)
 
 
 def label_panels(axes, labels: list[str] | None = None, loc: tuple[float, float] = (-0.06, 1.04), fontsize: float | None = None,
                  weight: str = "bold"):
-    """Write panel letters (a, b, c, ... by default) at the upper-left corner of Matplotlib axes."""
-    flat = [a for a in np.ravel(axes) if a is not None and a.get_visible()]
-    for a, label in zip(flat, labels or _letters(len(flat))):
-        a.text(loc[0], loc[1], label, transform=a.transAxes, fontsize=fontsize or get_theme().letter_size, fontweight=weight, va="bottom", ha="right")
+    """
+    Write panel letters at the upper-left corner of Matplotlib axes.
+
+    Parameters
+    ----------
+    axes : Axes or array of Axes
+        Axes to label; hidden ones are skipped.
+    labels : list of str, optional
+        Letters (default: a, b, c, ...).
+    loc : (float, float)
+        Position in fractions of the axes.
+    fontsize : float, optional
+        Size in points (default: that of the theme).
+    weight : str
+        Font weight.
+
+    Returns
+    -------
+    Axes or array of Axes
+        ``axes``.
+    """
+    visible = [ax for ax in np.ravel(axes) if ax is not None and ax.get_visible()]
+    for ax, label in zip(visible, labels or _letters(len(visible))):
+        ax.text(loc[0], loc[1], label, transform=ax.transAxes, fontsize=fontsize or get_theme().letter_size, fontweight=weight, va="bottom", ha="right")
     return axes
 
 
@@ -257,7 +368,21 @@ def save_figure(fig, path: str | Path, dpi: int = 600, **kwargs) -> None:
     """
     Save a figure of any backend at its exact size.
 
-    ``fig`` is a :class:`Figure`, a Matplotlib figure or a Plotly figure. The suffix of ``path`` selects the format.
+    Parameters
+    ----------
+    fig : Figure, matplotlib.figure.Figure or plotly.graph_objects.Figure
+        Figure to save.
+    path : str or Path
+        Output file; the suffix selects the format.
+    dpi : int
+        Resolution of images and of rasterised cells in vector files.
+    **kwargs
+        Passed to :meth:`Figure.save` or to the backend.
+
+    Raises
+    ------
+    ValueError
+        If the format is not available for this kind of figure.
     """
     path = Path(path)
     if isinstance(fig, Figure):

@@ -38,6 +38,7 @@ class LegendEntry:
 
 @dataclass
 class ColorBar:
+    """Colour bar with its position and ticks."""
     scale: ColorScale
     rect: Rect
     horizontal: bool
@@ -67,6 +68,7 @@ class Cell:
 
 @dataclass
 class Layout:
+    """Solved figure: size in mm, panels with their positions, and the entries of the figure legend."""
     width: float
     height: float
     cells: list[Cell]
@@ -106,6 +108,7 @@ def _extent_of(mark, axis: int):
 
 
 def _axis_limits(panel: Panel, axis: int) -> tuple[float, float]:
+    """Limits of the x (0) or y (1) axis: the given ones, or the range of the marks with some padding."""
     description: Axis = (panel.x, panel.y)[axis]
     if description.limits is not None:
         low, high = description.limits
@@ -135,6 +138,7 @@ def panel_limits(panel: Panel):
 
 # ---------------------------------------------------------------- free space
 def _fraction(values, low: float, high: float, log: bool) -> np.ndarray:
+    """Position of values between two limits, as a fraction."""
     values = np.asarray(values, float)
     if log:
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -186,6 +190,7 @@ CORNERS = ("upper right", "upper left", "lower right", "lower left")
 
 
 def _corner_box(corner: str, width: float, height: float):
+    """Box (x0, x1, y0, y1) in a corner, in fractions of the panel."""
     x0 = 0.0 if "left" in corner else 1.0 - width
     y0 = 0.0 if "lower" in corner else 1.0 - height
     return x0, x0 + width, y0, y0 + height
@@ -218,6 +223,7 @@ KEY_WIDTH, KEY_GAP, ENTRY_GAP = 3.4, 0.9, 3.2                # legend key, key t
 
 
 def legend_width(entries: list[LegendEntry]) -> float:
+    """Width in mm of a legend with all entries in one row."""
     size = get_theme().small_size
     return sum(KEY_WIDTH + KEY_GAP + text_size(e.label, size)[0] for e in entries) + ENTRY_GAP * max(len(entries) - 1, 0)
 
@@ -295,6 +301,7 @@ def _ticks(axis: Axis, limits, length: float, horizontal: bool):
 
 
 def _colorbar_ticks(scale: ColorScale, length: float):
+    """Tick positions and labels for a colour bar of ``length`` mm."""
     if scale.ticks is not None:
         ticks = np.asarray(scale.ticks, float)
         return ticks, list(scale.ticktext) if scale.ticktext is not None else format_ticks(ticks, scale.log)
@@ -332,6 +339,7 @@ def solve(panels: list[list[Panel | None]], width: float, ratios=None, letters=N
     letters : one label per panel in reading order ("" for none).
     colorbars : "right" (beside the last panel of a row that uses a scale) or "bottom" (below the last one of a column).
     gap : space between columns in mm, in addition to the gutters.
+    max_height : largest total height of the panels in mm, without the gutters.
     """
     theme = get_theme()
     n_rows, n_columns = len(panels), max(len(row) for row in panels)

@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..registration._common import _occupied_area
-from ._marks import Axis, ColorScale, Panel, Points
+from ._marks import Axis, ColorScale, Line, Panel, Points
 from ._theme import get_theme
 
 
@@ -57,7 +57,7 @@ def value_map(coords, values, scale: ColorScale, title: str = "", max_points: in
 
 def common_limits(*coords, room: float = 0.09) -> tuple[Axis, Axis]:
     """Axes that cover all point sets, with room for a scale bar below them."""
-    points = np.concatenate([np.asarray(c, float).reshape(-1, 2) for c in coords])
+    points = np.concatenate([np.asarray(point_set, float).reshape(-1, 2) for point_set in coords])
     points = points[np.isfinite(points).all(1)]
     low, high = points.min(0), points.max(0)
     pad = 0.02 * (high - low)
@@ -70,8 +70,7 @@ def in_box(coords, box) -> np.ndarray:
     return (coords[:, 0] >= box[0]) & (coords[:, 0] <= box[1]) & (coords[:, 1] >= box[2]) & (coords[:, 1] <= box[3])
 
 
-def box_outline(box, **style):
-    """Frame around a region, drawn on top of the data."""
-    from ._marks import Line
+def box_outline(box, **style) -> Line:
+    """Frame around ``box`` = (x0, x1, y0, y1), drawn on top of the data."""
     x0, x1, y0, y1 = box
     return Line([x0, x1, x1, x0, x0], [y0, y0, y1, y1, y0], color=get_theme().highlight, width=0.9, **style)

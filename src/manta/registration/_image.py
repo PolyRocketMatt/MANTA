@@ -1,14 +1,15 @@
 """
-Stage A of the pairwise registration: robust image likelihood on blurred multi-channel domain densities.
+Image stage of the pairwise registration: robust likelihood of blurred multi-channel domain densities.
 
 The objective and its exact adjoint gradient are expressed with the primitives of :mod:`manta.backend`, so the
 same code runs on NumPy (reference) or PyTorch (CPU/GPU). L-BFGS iterations are driven by SciPy.
 
-Performance
-    Every objective evaluation splats the warped source cells onto a mesh, blurs the image, blurs the weighted
-    residual and samples its spatial gradient at the warped cells. With the NumPy backend these kernels are called on
-    :class:`~manta.core.mesh.Mesh` directly: the bilinear corner weights are computed once per evaluation (shared by
-    the splat and the gradient sample) and both gradient components are sampled in one gather.
+Every evaluation of the objective deposits the warped source cells on a mesh, blurs the image, blurs the weighted
+residual and samples its spatial gradient at the warped cells. With the NumPy backend these kernels are called on
+:class:`~manta.core.mesh.Mesh` directly: the bilinear corner weights are computed once per evaluation (shared by the
+deposit and the gradient sample) and both gradient components are sampled in one gather.
+
+In shapes: ``n_control`` = control points, ``n_channels`` = image channels (occupancy, then one per domain).
 """
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ from ..core.mesh import Mesh
 
 
 def _affine_jacobian(normalised_nodes: np.ndarray) -> np.ndarray:
-    """(2P, 6) Jacobian of the flattened field (x / y interleaved) with respect to the 6 affine parameters."""
+    """Jacobian (2 n_control, 6) of the flattened field (x and y interleaved) with respect to the affine parameters."""
     n_control = len(normalised_nodes)
     jacobian = np.zeros((2 * n_control, 6))
     jacobian[0::2, 0], jacobian[0::2, 1], jacobian[0::2, 4] = normalised_nodes[:, 0], normalised_nodes[:, 1], 1.0
@@ -44,62 +45,70 @@ def _gauss_newton_matrix(
     sigma: float,
 ) -> np.ndarray:
     """
-    Gauss-Newton approximation of the Hessian of the image data term (without the data weight), (2P, 2P).
+    Gauss-Newton approximation of the Hessian of the image data term (without the data weight).
 
-    A smooth displacement increment u moves the blurred source density I like a conserved mass,
-    dI_c = -div(I_c u) = -(grad I_c . u + I_c div u), so the Jacobian column of the coefficient (j, a) is
-    -(d_a I_c beta_j + I_c d_a beta_j). The basis functions live in source coordinates and are evaluated at the
-    pull-back X(p) of every pixel; their spatial derivatives use the chain rule through dX/dp. Summing the channels
-    first leaves four pixel-diagonal weights, so the cost does not grow with the number of channels. Pixels are
-    sub-sampled to about one sample per blur width, which is ample for the smooth integrands.
+    A smooth displacement increment u moves the blurred source density I_c of channel c like a conserved mass,
+    dI_c = -div(I_c u) = -(grad I_c . u + I_c div u), so the Jacobian column of component a of control point j is
+    -(d_a I_c beta_j + I_c d_a beta_j), with the B-spline beta_j. The basis functions live in source coordinates and
+    are evaluated at the pull-back X(p) (``pullback``) of every pixel p; their spatial derivatives use the chain rule
+    through dX/dp. Summing over the channels first leaves four weights per pixel, so the cost does not grow with the
+    number of channels. Pixels are sub-sampled to about one sample per blur width, which is enough for these smooth
+    integrands.
 
-    Rows / columns are ordered like the flattened (P, 2) field (x / y interleaved).
+    Returns a (2 n_control, 2 n_control) array, ordered like the flattened (n_control, 2) field (x and y interleaved).
     """
-    stride = max(1, int(round(sigma / mesh.h)))
+    stride = max(1, int(round(sigma / mesh.pixel_size)))
     image = source_image[::stride, ::stride]
     weights = (pixel_weights[::stride, ::stride] * channel_weights) * stride ** 2
-    gradient = [np.gradient(source_image, mesh.h, axis=a)[::stride, ::stride] for a in (0, 1)]
+    gradient = [np.gradient(source_image, mesh.pixel_size, axis=a)[::stride, ::stride] for a in (0, 1)]
     occupied = image[..., 0] > 1e-3 * max(float(image[..., 0].max()), 1e-300)
     weights, image = weights[occupied], image[occupied]
-    gradient = [g[occupied] for g in gradient]
+    gradient = [component[occupied] for component in gradient]
 
-    # Channel-summed pixel weights
-    d_gg = [[(weights * gradient[a] * gradient[b]).sum(1) for b in (0, 1)] for a in (0, 1)]
-    d_gi = [(weights * gradient[a] * image).sum(1) for a in (0, 1)]
-    d_ii = (weights * image * image).sum(1)
+    # Channel-summed products of the image gradient and the image, per pixel
+    gradient_gradient = [[(weights * gradient[a] * gradient[b]).sum(1) for b in (0, 1)] for a in (0, 1)]
+    gradient_image = [(weights * gradient[a] * image).sum(1) for a in (0, 1)]
+    image_image = (weights * image * image).sum(1)
 
     # Basis at the pull-back of every pixel and its derivatives with respect to the pixel position
-    pull = pullback[::stride, ::stride][occupied]
-    pull_jacobian = [[np.gradient(pullback[..., e], mesh.h, axis=a)[::stride, ::stride][occupied] for a in (0, 1)]
-                     for e in (0, 1)]                                    # pull_jacobian[e][a] = dX_e / dp_a
-    basis = lattice.basis(pull)
-    basis_derivative = [lattice.basis(pull, derivative=e) for e in (0, 1)]
-    basis_pixel = [sp.diags(pull_jacobian[0][a]) @ basis_derivative[0]
-                   + sp.diags(pull_jacobian[1][a]) @ basis_derivative[1] for a in (0, 1)]
+    source_positions = pullback[::stride, ::stride][occupied]
+    # pullback_jacobian[e][a] = dX_e / dp_a
+    pullback_jacobian = [
+        [np.gradient(pullback[..., e], mesh.pixel_size, axis=a)[::stride, ::stride][occupied] for a in (0, 1)]
+        for e in (0, 1)
+    ]
+    basis = lattice.basis(source_positions)
+    basis_derivative = [lattice.basis(source_positions, derivative=e) for e in (0, 1)]
+    basis_pixel_derivative = [
+        sp.diags(pullback_jacobian[0][a]) @ basis_derivative[0]
+        + sp.diags(pullback_jacobian[1][a]) @ basis_derivative[1]
+        for a in (0, 1)
+    ]
 
     blocks = [[None, None], [None, None]]
     for a in (0, 1):
         for b in (a, 1):
-            block = (basis.T @ sp.diags(d_gg[a][b]) @ basis
-                     + basis.T @ sp.diags(d_gi[a]) @ basis_pixel[b]
-                     + basis_pixel[a].T @ sp.diags(d_gi[b]) @ basis
-                     + basis_pixel[a].T @ sp.diags(d_ii) @ basis_pixel[b])
+            block = (basis.T @ sp.diags(gradient_gradient[a][b]) @ basis
+                     + basis.T @ sp.diags(gradient_image[a]) @ basis_pixel_derivative[b]
+                     + basis_pixel_derivative[a].T @ sp.diags(gradient_image[b]) @ basis
+                     + basis_pixel_derivative[a].T @ sp.diags(image_image) @ basis_pixel_derivative[b])
             blocks[a][b] = block
-    blocks[1][0] = blocks[0][1].T # type: ignore
-    n_control = lattice.P
+    blocks[1][0] = blocks[0][1].T
+    n_control = lattice.n_control
     hessian = np.empty((2 * n_control, 2 * n_control))
     for a in (0, 1):
         for b in (0, 1):
-            hessian[a::2, b::2] = blocks[a][b].toarray() # type: ignore
+            hessian[a::2, b::2] = blocks[a][b].toarray()
     return 0.5 * (hessian + hessian.T)
 
 
 class _Whitening:
     """
-    Change of variables p = p0 + L^-T phi with L L^T = A (A symmetric positive definite).
+    Change of variables p = p_0 + L^-T w with L L^T = A (A symmetric positive definite).
 
-    Optimising over phi with L-BFGS is optimising over p with the preconditioner A. When A approximates the
-    Hessian, the objective is close to isotropic in phi, and 0.5 |grad_phi|^2 predicts the remaining decrease.
+    Here p are the optimiser parameters, p_0 is ``start`` and w are the whitened variables. Optimising over w with
+    L-BFGS is optimising over p with the preconditioner A. When A approximates the Hessian, the objective is close to
+    isotropic in w.
     """
 
     def __init__(self, matrix: np.ndarray, start: np.ndarray):
@@ -113,39 +122,41 @@ class _Whitening:
                 jitter *= 100.0
         self.start = np.asarray(start, float).copy()
 
-    def to_params(self, phi: np.ndarray) -> np.ndarray:
-        return self.start + solve_triangular(self.factor, phi, lower=True, trans="T") # type: ignore
+    def to_parameters(self, whitened: np.ndarray) -> np.ndarray:
+        """Optimiser parameters p of whitened variables w."""
+        return self.start + solve_triangular(self.factor, whitened, lower=True, trans="T")
 
-    def to_phi_gradient(self, gradient: np.ndarray) -> np.ndarray:
+    def to_whitened_gradient(self, gradient: np.ndarray) -> np.ndarray:
+        """Gradient with respect to w from the gradient with respect to p (chain rule)."""
         return solve_triangular(self.factor, gradient, lower=True)
 
 
-def _to_theta(
-    params: np.ndarray,
-    theta_start: np.ndarray,
+def _to_coefficients(
+    parameters: np.ndarray,
+    start_coefficients: np.ndarray,
     normalised_nodes: np.ndarray | None,
     n_control: int,
     affine: bool = False,
 ) -> np.ndarray:
-    """Map optimiser parameters to control-point displacements (P, 2).
+    """Map optimiser parameters to control-point displacements (n_control, 2).
 
     In affine mode the 6 parameters are a linear map (4, applied to the normalised node positions) and a
-    translation (2), added to ``theta_start``; otherwise the parameters are the flattened displacements.
+    translation (2), added to ``start_coefficients``; otherwise the parameters are the flattened displacements.
     """
     if affine:
-        return theta_start + normalised_nodes @ params[:4].reshape(2, 2).T + params[4:6]
-    return params.reshape(n_control, 2)
+        return start_coefficients + normalised_nodes @ parameters[:4].reshape(2, 2).T + parameters[4:6]
+    return parameters.reshape(n_control, 2)
 
 
-def _to_grad(
-    gradient_theta: np.ndarray,
+def _to_parameter_gradient(
+    coefficient_gradient: np.ndarray,
     normalised_nodes: np.ndarray | None,
     affine: bool = False,
 ) -> np.ndarray:
-    """Chain rule from the gradient with respect to theta (P, 2) to the gradient of the optimiser parameters."""
+    """Chain rule from the gradient of the coefficients (n_control, 2) to the gradient of the optimiser parameters."""
     if affine:
-        return np.r_[(gradient_theta.T @ normalised_nodes).ravel(), gradient_theta.sum(0)]
-    return gradient_theta.ravel()
+        return np.r_[(coefficient_gradient.T @ normalised_nodes).ravel(), coefficient_gradient.sum(0)]
+    return coefficient_gradient.ravel()
 
 
 def _image_stage(
@@ -156,128 +167,139 @@ def _image_stage(
     channel_weights: np.ndarray,
     sigma: float,
     lattice: Lattice,
-    theta: np.ndarray,
+    coefficients: np.ndarray,
     prior_precision: sp.csr_matrix,
-    prior_center: np.ndarray | None,
+    prior_centre: np.ndarray | None,
     source_area: float,
     target_area: float,
-    cfg: PairwiseConfig,
+    config: PairwiseConfig,
     affine: bool = False,
     overlap_mask: bool = False,
     backend: Backend | None = None,
 ):
     """
-    Minimise the image-likelihood negative log posterior at one kernel width.
+    Minimise the negative log posterior of the image likelihood at one blur width.
 
     Parameters
     ----------
-    source_coords, target_coords : (N_A, 2), (N_B, 2) arrays
+    source_coords, target_coords : (n_source, 2), (n_target, 2) arrays
         Source and target cell positions.
-    source_channels, target_channels : (N_A, C), (N_B, C) arrays
-        Channel weights of every cell (column 0 = occupancy, then soft domains).
-    channel_weights : (C,) array
+    source_channels, target_channels : (n_source, n_channels), (n_target, n_channels) arrays
+        Channel values of every cell (column 0 = occupancy, then soft domains).
+    channel_weights : (n_channels,) array
         Weights of the channels in the likelihood.
     sigma : float
         Blur width of the density images.
-    lattice, theta : Lattice, (P, 2) array
+    lattice, coefficients : Lattice, (n_control, 2) array
         Current field.
-    prior_precision : sparse (P, P)
+    prior_precision : sparse (n_control, n_control) matrix
         Prior precision of one displacement component.
-    prior_center : (P, 2) array, optional
-        Centre of the prior (default 0): the prior penalises theta - prior_center
+    prior_centre : (n_control, 2) array, optional
+        Centre of the prior, which penalises ``coefficients - prior_centre``; ``None`` is zero.
     source_area, target_area : float
         Occupied tissue areas (used to normalise the density images).
     affine : bool
         Restrict the update to a global affine map (the B-spline reproduces affine maps exactly).
     overlap_mask : bool
-        Restrict the likelihood to pixels imaged in both sections (dilated by ``cfg.overlap_dilation`` blur widths).
-    backend : backend specification (see :func:`manta.backend.get_backend`).
+        Restrict the likelihood to pixels imaged in both sections, dilated by ``config.overlap_dilation`` blur widths.
+    backend : str or Backend, optional
+        Compute backend (see :func:`manta.backend.get_backend`).
 
     Returns
     -------
-    theta : (P, 2) array
-    info : dict with ``tau2``, ``kappa``, ``mesh_shape``, ``history``, ``weights`` and ``energy(phi)``, a closure
-        evaluating the data term (robust weights and tau^2 frozen) at arbitrary warped source positions.
+    coefficients : (n_control, 2) array
+    info : dict
+        ``noise_variance``, ``pixels_per_noise_sample``, ``mesh_shape``, ``history`` (one entry per alternation),
+        ``weights`` (robust weight of every pixel), ``affine_parameters`` (only with ``affine``) and
+        ``energy(warped_source)``, a function that evaluates the data term at arbitrary warped source positions with
+        the final robust weights and noise variance.
     """
-    bk = get_backend(backend)
-    use_kernels = getattr(bk, "name", "") == "numpy"
+    backend = get_backend(backend)
+    use_mesh_kernels = getattr(backend, "name", "") == "numpy"
     n_source, n_target = len(source_coords), len(target_coords)
 
     # Mesh covering the current warped source and the target
-    pixel_size = sigma / cfg.pixels_per_sigma
-    mesh = Mesh.covering([source_coords + lattice.basis(source_coords) @ theta, target_coords], 
+    pixel_size = sigma / config.pixels_per_sigma
+    mesh = Mesh.covering([source_coords + lattice.basis(source_coords) @ coefficients, target_coords],
                          pixel_size, 4 * sigma)
 
-    # Particles: the source cells
-    particle_coords, particle_channels = source_coords, np.asarray(source_channels, float)
-    basis = lattice.basis(particle_coords)
-    channel_weights_b = bk.asarray(channel_weights)
-    particle_channels_b = bk.asarray(particle_channels)
-    particle_coords_b = bk.asarray(particle_coords)
+    # Source cells and channel weights, also as arrays of the backend (device_*)
+    source_channels = np.asarray(source_channels, float)
+    basis = lattice.basis(source_coords)
+    device_channel_weights = backend.asarray(channel_weights)
+    device_source_channels = backend.asarray(source_channels)
+    device_source_coords = backend.asarray(source_coords)
 
     # Target density image (fixed)
-    if use_kernels:
-        target_image = mesh.blur(mesh.splat(target_coords, target_channels), sigma) / pixel_size ** 2 * (target_area / n_target)
+    if use_mesh_kernels:
+        target_image = mesh.blur(mesh.splat(target_coords, target_channels), sigma)
     else:
-        target_image = bk.blur(mesh, bk.splat(mesh, target_coords, target_channels), sigma) / pixel_size ** 2 * (target_area / n_target)
+        target_image = backend.blur(mesh, backend.splat(mesh, target_coords, target_channels), sigma)
+    target_image = target_image / pixel_size ** 2 * (target_area / n_target)
     pixels_per_noise_sample = 4 * np.pi * (sigma / pixel_size) ** 2   # pixels per independent noise realisation
 
     # Parameterisation: full B-spline field, or a global affine map on top of the current field
-    n_control = lattice.P
-    theta_start = theta.copy()
+    n_control = lattice.n_control
+    start_coefficients = coefficients.copy()
     normalised_nodes = None
     if affine:
         nodes = lattice.nodes
         centre = source_coords.mean(0)
         extent = float((source_coords.max(0) - source_coords.min(0)).max())
         normalised_nodes = (nodes - centre) / extent
-        params_start = np.zeros(6)
+        start_parameters = np.zeros(6)
     else:
-        params_start = theta.ravel()
+        start_parameters = coefficients.ravel()
 
-    def warp(theta_p):
-        return particle_coords_b + bk.spmm(basis, bk.asarray(theta_p))
+    def warp(trial_coefficients):
+        """Source positions moved by a field, as an array of the backend."""
+        return device_source_coords + backend.spmm(basis, backend.asarray(trial_coefficients))
 
-    def density_image(warped, channels, channels_b, corners=None):
-        if use_kernels and corners is not None:
-            return mesh.blur(mesh.splat(warped, channels, corners=corners), sigma) / pixel_size ** 2 * (source_area / n_source)
-        return bk.blur(mesh, bk.splat(mesh, warped, channels_b), sigma) / pixel_size ** 2 * (source_area / n_source)
+    def density_image(warped, corners=None):
+        """Blurred density (nx, ny, n_channels) of the source cells at warped positions."""
+        if use_mesh_kernels and corners is not None:
+            image = mesh.blur(mesh.splat(warped, source_channels, corners=corners), sigma)
+        else:
+            image = backend.blur(mesh, backend.splat(mesh, warped, device_source_channels), sigma)
+        return image / pixel_size ** 2 * (source_area / n_source)
 
     # Initial residual level, occupied pixels and robust pixel weights (Student-t scale mixture)
-    current_image = density_image(warp(theta), particle_channels, particle_channels_b)
+    current_image = density_image(warp(coefficients))
     occupied = (current_image[..., 0] + target_image[..., 0]) > 0.05
-    n_occupied_values = max(int(bk.sum(occupied)) * target_image.shape[2], 1)  # type: ignore
-    pixel_weights = bk.asarray(np.ones(tuple(target_image.shape[:2]) + (1,)))
+    n_occupied_values = max(int(backend.sum(occupied)) * target_image.shape[2], 1)
+    pixel_weights = backend.asarray(np.ones(tuple(target_image.shape[:2]) + (1,)))
     overlap = None
     if overlap_mask:
-        both = (bk.to_numpy(current_image[..., 0]) > 0.05) & (bk.to_numpy(target_image[..., 0]) > 0.05)
-        both = binary_dilation(both, iterations=max(1, int(round(cfg.overlap_dilation * sigma / pixel_size))))
-        overlap = bk.asarray(both[..., None].astype(float))
+        both = (backend.to_numpy(current_image[..., 0]) > 0.05) & (backend.to_numpy(target_image[..., 0]) > 0.05)
+        both = binary_dilation(both, iterations=max(1, int(round(config.overlap_dilation * sigma / pixel_size))))
+        overlap = backend.asarray(both[..., None].astype(float))
         pixel_weights = pixel_weights * overlap
-    noise_var = max(float(bk.sum((channel_weights_b * (current_image - target_image) ** 2)[occupied]) / n_occupied_values), 1e-12)
+    squared_difference = device_channel_weights * (current_image - target_image) ** 2
+    noise_variance = max(float(backend.sum(squared_difference[occupied]) / n_occupied_values), 1e-12)
 
-    options = dict(maxiter=cfg.image_max_iter)
+    options = dict(maxiter=config.image_max_iter)
 
     # Outer loop: L-BFGS for the field, then update of the noise variance and the robust weights
     history = []
-    params = params_start
-    n_channels = particle_channels.shape[1]
+    parameters = start_parameters
+    n_channels = source_channels.shape[1]
     whitening = None
-    for outer in range(cfg.image_outer):
-        data_weight = 1.0 / (noise_var * pixels_per_noise_sample)
+    for outer in range(config.image_outer):
+        data_weight = 1.0 / (noise_variance * pixels_per_noise_sample)
 
-        def objective_and_gradient(p):
-            theta_p = _to_theta(p, theta_start, normalised_nodes, n_control, affine)
-            warped = warp(theta_p)
-            corners = mesh.corners(warped) if use_kernels else None  # type: ignore
+        def objective_and_gradient(trial_parameters):
+            trial_coefficients = _to_coefficients(trial_parameters, start_coefficients, normalised_nodes, n_control,
+                                                  affine)
+            warped = warp(trial_coefficients)
+            corners = mesh.corners(warped) if use_mesh_kernels else None
 
             # Data term
-            residual = density_image(warped, particle_channels, particle_channels_b, corners) - target_image
-            data_energy = 0.5 * float(bk.sum(pixel_weights * channel_weights_b * residual ** 2))  # type: ignore
+            residual = density_image(warped, corners) - target_image
+            data_energy = 0.5 * float(backend.sum(pixel_weights * device_channel_weights * residual ** 2))
 
-            # Adjoint gradient: blur the weighted residual, sample its spatial gradient at the warped particles
-            if use_kernels:
-                blurred_residual = mesh.blur(pixel_weights * residual * channel_weights_b, sigma) 
+            # Adjoint gradient: blur the weighted residual, sample its spatial gradient at the warped cells
+            if use_mesh_kernels:
+                blurred_residual = mesh.blur(pixel_weights * residual * device_channel_weights, sigma)
                 gradient_images = np.concatenate(
                     [np.gradient(blurred_residual, pixel_size, axis=0),
                      np.gradient(blurred_residual, pixel_size, axis=1)],
@@ -285,135 +307,136 @@ def _image_stage(
                 )
                 sampled = mesh.sample(gradient_images, warped, corners)
                 gradient_warped = np.stack(
-                    [(sampled[:, :n_channels] * particle_channels).sum(1),
-                     (sampled[:, n_channels:] * particle_channels).sum(1)],
+                    [(sampled[:, :n_channels] * source_channels).sum(1),
+                     (sampled[:, n_channels:] * source_channels).sum(1)],
                     1,
                 ) * (source_area / n_source) / pixel_size ** 2
             else:
-                blurred_residual = bk.blur(mesh, pixel_weights * residual * channel_weights_b, sigma)
-                gradient_x = bk.sample(mesh, bk.gradient(blurred_residual, pixel_size, 0), warped)
-                gradient_y = bk.sample(mesh, bk.gradient(blurred_residual, pixel_size, 1), warped)
-                gradient_warped = bk.stack(
-                    [bk.sum(gradient_x * particle_channels_b, 1), bk.sum(gradient_y * particle_channels_b, 1)], 1
+                blurred_residual = backend.blur(mesh, pixel_weights * residual * device_channel_weights, sigma)
+                gradient_x = backend.sample(mesh, backend.gradient(blurred_residual, pixel_size, 0), warped)
+                gradient_y = backend.sample(mesh, backend.gradient(blurred_residual, pixel_size, 1), warped)
+                gradient_warped = backend.stack(
+                    [backend.sum(gradient_x * device_source_channels, 1),
+                     backend.sum(gradient_y * device_source_channels, 1)],
+                    1,
                 ) * (source_area / n_source) / pixel_size ** 2
 
             # Prior term and total
-            prior_offset = theta_p if prior_center is None else theta_p - prior_center
+            prior_offset = trial_coefficients if prior_centre is None else trial_coefficients - prior_centre
             prior_term = prior_precision @ prior_offset
             objective = data_weight * data_energy + 0.5 * float((prior_offset * prior_term).sum())
-            gradient = _to_grad(
-                data_weight * bk.to_numpy(bk.spmm_T(basis, gradient_warped)) + prior_term, normalised_nodes, affine
-            )
+            coefficient_gradient = data_weight * backend.to_numpy(backend.spmm_T(basis, gradient_warped)) + prior_term
+            gradient = _to_parameter_gradient(coefficient_gradient, normalised_nodes, affine)
             return objective, gradient
 
-        if cfg.image_precondition:
-            reuse = cfg.image_precondition == "level" and outer > 0
-            params, result, whitening = _preconditioned_minimize(
-                objective_and_gradient, params, mesh, lattice, warp, density_image, particle_coords,
-                particle_channels, particle_channels_b, theta_start, normalised_nodes, n_control, affine,
-                bk.to_numpy(pixel_weights), np.asarray(channel_weights, float), data_weight, prior_precision, sigma,
-                options, bk, whitening if reuse else None,
+        if config.image_precondition:
+            reuse = config.image_precondition == "level" and outer > 0
+            parameters, result, whitening = _preconditioned_minimize(
+                objective_and_gradient, parameters, mesh, lattice, warp, density_image, source_coords,
+                source_channels, start_coefficients, normalised_nodes, n_control, affine,
+                backend.to_numpy(pixel_weights), np.asarray(channel_weights, float), data_weight, prior_precision,
+                sigma, options, backend, whitening if reuse else None,
             )
         else:
-            result = minimize(objective_and_gradient, params, jac=True, method="L-BFGS-B", options=options)
-            params = result.x
+            result = minimize(objective_and_gradient, parameters, jac=True, method="L-BFGS-B", options=options)
+            parameters = result.x
 
         # Noise variance and robust pixel weights at the new field
-        theta_new = _to_theta(params, theta_start, normalised_nodes, n_control, affine)
-        current_image = density_image(warp(theta_new), particle_channels, particle_channels_b)
-        squared_residual = bk.sum(channel_weights_b * (current_image - target_image) ** 2, 2, keepdims=True)
-        noise_var = max(
+        new_coefficients = _to_coefficients(parameters, start_coefficients, normalised_nodes, n_control, affine)
+        current_image = density_image(warp(new_coefficients))
+        squared_residual = backend.sum(device_channel_weights * (current_image - target_image) ** 2, 2, keepdims=True)
+        noise_variance = max(
             float(
-                bk.sum((pixel_weights * channel_weights_b * (current_image - target_image) ** 2)[occupied])
+                backend.sum((pixel_weights * device_channel_weights * (current_image - target_image) ** 2)[occupied])
                 / n_occupied_values
             ),
             1e-12,
         )
-        if cfg.image_dof is not None:
+        if config.image_dof is not None:
             n_image_channels = target_image.shape[2]
-            pixel_weights = (cfg.image_dof + n_image_channels) / (
-                cfg.image_dof + squared_residual / noise_var    # type: ignore
+            pixel_weights = (config.image_dof + n_image_channels) / (
+                config.image_dof + squared_residual / noise_variance
             )
             if overlap is not None:
                 pixel_weights = pixel_weights * overlap
 
         history.append(
-            dict(outer=outer, tau2=noise_var, nfev=int(result.nfev), objective=float(result.fun),
-                 min_weight=float(pixel_weights.min()))
+            dict(outer=outer, noise_variance=noise_variance, n_evaluations=int(result.nfev),
+                 objective=float(result.fun), min_weight=float(pixel_weights.min()))
         )
 
     # Data term with frozen robust weights and noise variance
-    final_weights, final_noise_var = pixel_weights, noise_var
+    final_weights, final_noise_variance = pixel_weights, noise_variance
 
     def energy(warped_source):
-        warped = bk.asarray(warped_source) if not use_kernels else np.asarray(warped_source, float)
-        residual = density_image(warped, particle_channels, particle_channels_b) - target_image
-        return 0.5 * float(bk.sum(final_weights * channel_weights_b * residual ** 2)) / (  # type: ignore
-            final_noise_var * pixels_per_noise_sample
+        """Data term at arbitrary warped source positions."""
+        warped = backend.asarray(warped_source) if not use_mesh_kernels else np.asarray(warped_source, float)
+        residual = density_image(warped) - target_image
+        return 0.5 * float(backend.sum(final_weights * device_channel_weights * residual ** 2)) / (
+            final_noise_variance * pixels_per_noise_sample
         )
 
     info = dict(
-        tau2=noise_var,
-        kappa=pixels_per_noise_sample,
+        noise_variance=noise_variance,
+        pixels_per_noise_sample=pixels_per_noise_sample,
         mesh_shape=mesh.shape,
         history=history,
-        weights=bk.to_numpy(pixel_weights)[..., 0],
+        weights=backend.to_numpy(pixel_weights)[..., 0],
         energy=energy,
     )
     if affine:
-        info["affine"] = params.copy()
-    return _to_theta(params, theta_start, normalised_nodes, n_control, affine), info
+        info["affine_parameters"] = parameters.copy()
+    return _to_coefficients(parameters, start_coefficients, normalised_nodes, n_control, affine), info
 
 
 def _preconditioned_minimize(
-    objective_and_gradient, 
-    params, 
-    mesh, 
-    lattice, 
-    warp, 
+    objective_and_gradient,
+    parameters,
+    mesh,
+    lattice,
+    warp,
     density_image,
-    particle_coords,
-    particle_channels, 
-    particle_channels_b, 
-    theta_start, 
-    normalised_nodes, 
-    n_control, 
+    source_coords,
+    source_channels,
+    start_coefficients,
+    normalised_nodes,
+    n_control,
     affine,
-    pixel_weights, 
-    channel_weights, 
-    data_weight, 
-    prior_precision, 
-    sigma, 
-    options, 
-    bk,
+    pixel_weights,
+    channel_weights,
+    data_weight,
+    prior_precision,
+    sigma,
+    options,
+    backend,
     whitening=None
 ):
     """
     Minimise the image objective with L-BFGS preconditioned by an approximate Hessian (``image_precondition``).
 
-    1. Approximate the Hessian at ``params`` by A = ``data_weight`` x (Gauss-Newton matrix of the data term) + prior
-       precision. In affine mode A is projected onto the 6 affine parameters, J^T A J.
-    2. Factorise A = L L^T and minimise over phi, where params = start + L^-T phi (:class:`_Whitening`). The Hessian
-       with respect to phi is L^-1 (Hessian) L^-T, close to the identity, so L-BFGS needs far fewer iterations. Only
-       the search path changes: the minimised function and its stationary points stay the same.
+    1. Approximate the Hessian at ``parameters`` by A = ``data_weight`` x (Gauss-Newton matrix of the data term) +
+       prior precision. In affine mode A is projected onto the 6 affine parameters, J^T A J.
+    2. Factorise A = L L^T and minimise over whitened variables w, parameters = start + L^-T w (:class:`_Whitening`).
+       The Hessian with respect to w is L^-1 (Hessian) L^-T, close to the identity, so L-BFGS needs far fewer
+       iterations. Only the search path changes: the minimised function and its stationary points stay the same.
 
     The Gauss-Newton matrix needs the source image and its pull-back, the source position that is warped onto every
     pixel, estimated as the blurred mean of the source positions of the cells around the pixel. If ``whitening`` of an
     earlier call is given, its factor L is re-used and only the start moves (``image_precondition="level"``).
 
-    Returns (params, SciPy result, whitening).
+    Returns (parameters, SciPy result, whitening).
     """
     if whitening is not None:
         # Re-use the factor of the previous alternation (image_precondition="level"), moved to the new start
-        whitening.start = np.asarray(params, float).copy()
-        return _run_whitened(objective_and_gradient, whitening, params, options)
+        whitening.start = np.asarray(parameters, float).copy()
+        return _run_whitened(objective_and_gradient, whitening, parameters, options)
 
     # Current density image and pull-back (source position) of every pixel
-    theta_now = _to_theta(params, theta_start, normalised_nodes, n_control, affine)
-    warped = bk.to_numpy(warp(theta_now))
-    source_image = bk.to_numpy(density_image(warp(theta_now), particle_channels, particle_channels_b))
-    occupancy = particle_channels[:, :1]
-    moments = mesh.blur(mesh.splat(warped, np.c_[occupancy, occupancy * particle_coords]), sigma)
+    current_coefficients = _to_coefficients(parameters, start_coefficients, normalised_nodes, n_control, affine)
+    warped = backend.to_numpy(warp(current_coefficients))
+    source_image = backend.to_numpy(density_image(warp(current_coefficients)))
+    occupancy = source_channels[:, :1]
+    moments = mesh.blur(mesh.splat(warped, np.c_[occupancy, occupancy * source_coords]), sigma)
     pullback = moments[..., 1:] / np.maximum(moments[..., :1], 1e-300)
 
     # Preconditioner in the optimiser parameters
@@ -423,23 +446,22 @@ def _preconditioned_minimize(
     if affine:
         jacobian = _affine_jacobian(normalised_nodes)
         matrix = jacobian.T @ matrix @ jacobian
-    whitening = _Whitening(matrix, params)
-    return _run_whitened(objective_and_gradient, whitening, params, options)
+    whitening = _Whitening(matrix, parameters)
+    return _run_whitened(objective_and_gradient, whitening, parameters, options)
 
 
-def _run_whitened(objective_and_gradient, whitening, params, options):
+def _run_whitened(objective_and_gradient, whitening, parameters, options):
     """
-    L-BFGS over phi, starting at phi = 0, that is at ``params`` (= ``whitening.start``).
+    L-BFGS over the whitened variables, starting at zero, that is at ``parameters`` (= ``whitening.start``).
 
-    Every evaluation maps phi to the parameters and the gradient back to phi with the chain rule, L^-1 gradient.
-    Returns (params, SciPy result, whitening).
+    Returns (parameters, SciPy result, whitening).
     """
-    def whitened(phi):
-        value, gradient = objective_and_gradient(whitening.to_params(phi))
-        return value, whitening.to_phi_gradient(gradient)
+    def whitened_objective(whitened):
+        value, gradient = objective_and_gradient(whitening.to_parameters(whitened))
+        return value, whitening.to_whitened_gradient(gradient)
 
-    result = minimize(whitened, np.zeros(len(params)), jac=True, method="L-BFGS-B", options=options)
-    return whitening.to_params(result.x), result, whitening
+    result = minimize(whitened_objective, np.zeros(len(parameters)), jac=True, method="L-BFGS-B", options=options)
+    return whitening.to_parameters(result.x), result, whitening
 
 
 def _rotation_search(
@@ -450,96 +472,101 @@ def _rotation_search(
     channel_weights: np.ndarray,
     sigma: float,
     lattice: Lattice,
-    theta: np.ndarray,
+    coefficients: np.ndarray,
     source_area: float,
     target_area: float,
-    cfg: PairwiseConfig,
+    config: PairwiseConfig,
     backend=None,
 ):
     """
     Exhaustive search over global rotations of the source about its centroid.
 
-    The image data term (unit robust weights) is evaluated on a grid of angles (``cfg.rotation_range``,
-    ``cfg.rotation_step``, degrees); the field of the best angle (an exact rotation, reproduced by the cubic
-    B-spline) initialises the affine stage. Returns (theta, best angle in degrees, energies).
+    The image data term (unit robust weights) is evaluated on a grid of angles (``config.rotation_range``,
+    ``config.rotation_step``, degrees); the field of the best angle (an exact rotation, reproduced by the cubic
+    B-spline) initialises the affine stage. Returns (coefficients, best angle in degrees, energy of every angle).
     """
-    bk = get_backend(backend)
+    backend = get_backend(backend)
     n_source, n_target = len(source_coords), len(target_coords)
-    pixel_size = sigma / cfg.pixels_per_sigma
+    pixel_size = sigma / config.pixels_per_sigma
     basis = lattice.basis(source_coords)
     all_points = np.r_[source_coords, target_coords]
     extent = float((all_points.max(0) - all_points.min(0)).max())
     mesh = Mesh.covering([source_coords, target_coords], pixel_size, 4 * sigma + 0.3 * extent)
-    channel_weights_b, source_channels_b = bk.asarray(channel_weights), bk.asarray(source_channels)
-    target_image = bk.blur(mesh, bk.splat(mesh, target_coords, target_channels), sigma) / pixel_size ** 2 * (
+    device_channel_weights, device_source_channels = backend.asarray(channel_weights), backend.asarray(source_channels)
+    target_image = backend.blur(mesh, backend.splat(mesh, target_coords, target_channels), sigma) / pixel_size ** 2 * (
         target_area / n_target
     )
     centre = source_coords.mean(0)
     nodes = lattice.nodes
 
     def rotated(angle_degrees):
-        t = np.deg2rad(angle_degrees)
-        rotation = np.array([[np.cos(t), -np.sin(t)], [np.sin(t), np.cos(t)]])
-        return theta + (nodes - centre) @ rotation.T + centre - nodes
+        """Coefficients of the current field plus a rotation about the centroid."""
+        angle = np.deg2rad(angle_degrees)
+        rotation = np.array([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]])
+        return coefficients + (nodes - centre) @ rotation.T + centre - nodes
 
-    angles = np.arange(-cfg.rotation_range, cfg.rotation_range + 1e-9, cfg.rotation_step)
+    angles = np.arange(-config.rotation_range, config.rotation_range + 1e-9, config.rotation_step)
     energies = []
     for angle in angles:
-        warped = bk.asarray(source_coords) + bk.spmm(basis, bk.asarray(rotated(angle)))
-        image = bk.blur(mesh, bk.splat(mesh, warped, source_channels_b), sigma) / pixel_size ** 2 * (
+        warped = backend.asarray(source_coords) + backend.spmm(basis, backend.asarray(rotated(angle)))
+        image = backend.blur(mesh, backend.splat(mesh, warped, device_source_channels), sigma) / pixel_size ** 2 * (
             source_area / n_source
         )
-        energies.append(float(bk.sum(channel_weights_b * (image - target_image) ** 2))) # type: ignore
-    best = float(angles[int(np.argmin(energies))])
-    return rotated(best), best, np.asarray(energies)
+        energies.append(float(backend.sum(device_channel_weights * (image - target_image) ** 2)))
+    best_angle = float(angles[int(np.argmin(energies))])
+    return rotated(best_angle), best_angle, np.asarray(energies)
 
 
 def _auto_schedule(
-    cfg: PairwiseConfig,
+    config: PairwiseConfig,
     extent: float,
     spacing: float,
-    lattice0: Lattice,
+    initial_lattice: Lattice,
     n_domain_levels: int,
 ):
     """
-    Annealing schedule of stage A.
+    Annealing schedule of the image stage ("auto").
 
     Blur widths halve from ``image_sigma_start * extent`` down to ``image_sigma_floor`` cell spacings; the lattice is
-    refined until its spacing is about ``lattice_per_sigma * sigma`` (but never beyond ``max_control_points``);
-    domain levels go from the coarsest to the finest hierarchy level.
+    refined until its spacing is about ``lattice_per_sigma`` blur widths (but never beyond ``max_control_points``);
+    domain levels go from the coarsest level to ``image_max_domain_level``.
 
     Returns
     -------
-    sigmas : list of blur widths
-    refinements : list of lattice refinement levels (non-decreasing)
-    domain_levels : list of domain hierarchy levels
+    sigmas : list of float
+        Blur width of every level.
+    refinements : list of int
+        Number of lattice halvings at every level (non-decreasing).
+    domain_levels : list of int
+        Index of the domain level used at every level.
     """
     # Blur widths
-    sigma_floor = cfg.image_sigma_floor * spacing
-    sigmas = [cfg.image_sigma_start * extent]
+    sigma_floor = config.image_sigma_floor * spacing
+    sigmas = [config.image_sigma_start * extent]
     while sigmas[-1] / 2.0 >= sigma_floor:
         sigmas.append(sigmas[-1] / 2.0)
     if sigmas[-1] / sigma_floor > 1.3 and len(sigmas) == 1:
         sigmas.append(sigma_floor)
 
     # Largest refinement level that respects the control-point budget
-    lattice_shapes = [lattice0.shape]
+    lattice_shapes = [initial_lattice.shape]
     for _ in range(8):
-        n = lattice_shapes[-1]
-        lattice_shapes.append((2 * n[0] - 1, 2 * n[1] - 1))
+        nx, ny = lattice_shapes[-1]
+        lattice_shapes.append((2 * nx - 1, 2 * ny - 1))
     max_refinement = max(
-        r for r, shape in enumerate(lattice_shapes) if shape[0] * shape[1] <= cfg.max_control_points or r == 0
+        refinement for refinement, (nx, ny) in enumerate(lattice_shapes)
+        if nx * ny <= config.max_control_points or refinement == 0
     )
 
     # Refinement level per blur width (never coarsening)
     refinements, previous = [], 0
     for sigma in sigmas:
-        level = int(np.clip(np.round(np.log2(lattice0.h / (cfg.lattice_per_sigma * sigma))), 0, max_refinement))
-        previous = max(previous, level)
+        halvings = np.round(np.log2(initial_lattice.spacing / (config.lattice_per_sigma * sigma)))
+        previous = max(previous, int(np.clip(halvings, 0, max_refinement)))
         refinements.append(previous)
 
     # Domain hierarchy level per blur width
     n_levels = len(sigmas)
-    top_level = int(min(cfg.image_max_domain_level, n_domain_levels - 1))
+    top_level = int(min(config.image_max_domain_level, n_domain_levels - 1))
     domain_levels = [int(round(level * top_level / max(n_levels - 1, 1))) for level in range(n_levels)]
     return sigmas, refinements, domain_levels

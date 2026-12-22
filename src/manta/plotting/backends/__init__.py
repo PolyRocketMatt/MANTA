@@ -27,7 +27,26 @@ def available_plot_backends() -> list[str]:
 
 
 def get_plot_backend(backend: str | Renderer | None = None) -> Renderer:
-    """Resolve a backend: None (the default backend), a name, or a :class:`Renderer`."""
+    """
+    Renderer of a plotting backend.
+
+    Parameters
+    ----------
+    backend : str or Renderer, optional
+        "matplotlib" or "plotly" (default: the backend set with :func:`set_plot_backend`). A renderer is returned as is.
+
+    Returns
+    -------
+    Renderer
+        The renderer; every name has one instance.
+
+    Raises
+    ------
+    ValueError
+        If the name is unknown.
+    ImportError
+        If Plotly is not installed.
+    """
     if isinstance(backend, Renderer):
         return backend
     name = (backend or _DEFAULT).lower()
@@ -46,7 +65,19 @@ def get_plot_backend(backend: str | Renderer | None = None) -> Renderer:
 
 
 def set_plot_backend(backend: str = "matplotlib") -> Renderer:
-    """Set the backend used when a plotting function gets no ``backend`` argument. Returns the renderer."""
+    """
+    Set the backend used when a plotting function gets no ``backend`` argument.
+
+    Parameters
+    ----------
+    backend : {"matplotlib", "plotly"}
+        Name of the backend.
+
+    Returns
+    -------
+    Renderer
+        The renderer of the backend.
+    """
     global _DEFAULT
     renderer = get_plot_backend(backend)
     _DEFAULT = renderer.name

@@ -40,13 +40,14 @@ def pair():
     snapshots = []
     result = manta.align_non_rigid(rigid.source_transformed, slices[1].coords, domains.posteriors(0), domains.posteriors(1), domains.prior(),
                                    [domains.membership(level) for level in domains.levels], config=config, backend="numpy", verbose=False,
-                                   callback=lambda stage, step, lattice, theta: snapshots.append((stage, step, lattice, theta.copy())))
+                                   callback=lambda stage, step, lattice, coefficients: snapshots.append((stage, step, lattice, coefficients.copy())))
     passes = mp.rigid_trace(slices[0].coords, slices[1].coords, *features, config)
     return dict(slices=slices, model=model, embeddings=embeddings, domains=domains, config=config, rigid=rigid, result=result,
                 snapshots=snapshots, passes=passes, target=slices[1].coords, mapped=result.transform())
 
 
-HISTORY = [dict(iter=i, beta=30.0 + i, beta0=1.0, eta_mean=2.0 + i, tau_min=0.2, tau_mean=0.9) for i in range(4)]
+HISTORY = [dict(iteration=i, artefact_precision=30.0 + i, artefact_ridge=1.0, anatomy_precision_mean=2.0 + i, pair_weight_min=0.2, pair_weight_mean=0.9)
+           for i in range(4)]
 
 # one call per plotting function; test_every_function_has_a_case fails if a function is missing
 CASES = {
@@ -57,10 +58,10 @@ CASES = {
     "plot_error_map": lambda d: dict(coords=d["target"], errors=np.abs(d["target"][:, 0]), seam=((0, 0), (1, 0)), circle=((0, 0), 300)),
     "plot_feature": lambda d: dict(coords=d["target"], values=d["embeddings"][1][1][:, 0]),
     "plot_embedding_components": lambda d: dict(coords=d["target"], embedding=d["embeddings"][1], kind="pca"),
-    "plot_explained_variance": lambda d: dict(model=d["model"]),
-    "plot_gene_loadings": lambda d: dict(model=d["model"], components=(0, 1)),
+    "plot_explained_variance": lambda d: dict(representation=d["model"]),
+    "plot_gene_loadings": lambda d: dict(representation=d["model"], components=(0, 1)),
     "plot_section_mixing": lambda d: dict(embeddings=d["embeddings"]),
-    "plot_domains": lambda d: dict(coords=d["target"], labels=d["domains"].labels(1), n_domains=6, model=d["domains"], legend=True),
+    "plot_domains": lambda d: dict(coords=d["target"], labels=d["domains"].labels(1), n_domains=6, domain_model=d["domains"], legend=True),
     "plot_domain_posterior": lambda d: dict(coords=d["target"], posteriors=d["domains"].posteriors(1), domain=0),
     "plot_domain_hierarchy": lambda d: dict(domain_model=d["domains"], section=1, coords=d["target"]),
     "plot_domain_tree": lambda d: dict(domain_model=d["domains"]),
@@ -81,8 +82,8 @@ CASES = {
     "plot_affine_split": lambda d: dict(result=d["result"], resolution=60),
     "plot_displacement_distribution": lambda d: dict(result=d["result"]),
     "plot_field_levels": lambda d: dict(snapshots=d["snapshots"], result=d["result"], resolution=60),
-    "plot_density_levels": lambda d: dict(result=d["result"], model=d["domains"], snapshots=d["snapshots"], config=d["config"]),
-    "plot_robust_weights": lambda d: dict(result=d["result"], model=d["domains"], snapshots=d["snapshots"], config=d["config"]),
+    "plot_density_levels": lambda d: dict(result=d["result"], domain_model=d["domains"], snapshots=d["snapshots"], config=d["config"]),
+    "plot_robust_weights": lambda d: dict(result=d["result"], domain_model=d["domains"], snapshots=d["snapshots"], config=d["config"]),
     "plot_schedule": lambda d: dict(result=d["result"]),
     "plot_outlier_probability": lambda d: dict(result=d["result"]),
     "plot_support": lambda d: dict(result=d["result"]),
@@ -91,7 +92,7 @@ CASES = {
     "plot_convergence": lambda d: dict(result=d["result"]),
     "plot_acceptance_test": lambda d: dict(result=d["result"]),
     "plot_match_residuals": lambda d: dict(result=d["result"]),
-    "plot_correspondence": lambda d: dict(result=d["result"], model=d["domains"], config=d["config"]),
+    "plot_correspondence": lambda d: dict(result=d["result"], domain_model=d["domains"], config=d["config"]),
     "plot_calibration": lambda d: dict(mapped=d["mapped"], truth=d["mapped"] + np.random.default_rng(0).normal(size=d["mapped"].shape), sd=np.ones(len(d["mapped"]))),
     "plot_information_spectrum": lambda d: dict(result=d["result"]),
     "plot_posterior_correlation": lambda d: dict(result=d["result"], resolution=50),
@@ -104,10 +105,11 @@ CASES = {
     "plot_section_errors": lambda d: dict(errors={"a": np.arange(5.0) + 1, "b": np.arange(5.0) + 2}, band=np.ones(5)),
     "plot_pair_weights": lambda d: dict(reconstruction_or_stack={(0, 1): 1.0, (1, 2): 0.2}),
     "plot_trajectories": lambda d: dict(z=np.arange(4.0), trajectories={"truth": np.random.rand(4, 2), "MANTA": np.random.rand(4, 2)}),
-    "plot_stack_fields": lambda d: dict(lattice=d["result"].lattice, u=[d["result"].theta] * 2, M=[d["result"].theta / 2] * 2, coords_per_section=[d["target"]] * 2,
-                                        sections=(0, 1), resolution=50),
+    "plot_stack_fields": lambda d: dict(lattice=d["result"].lattice, artefact_fields=[d["result"].coefficients] * 2,
+                                        anatomy_fields=[d["result"].coefficients / 2] * 2, coords_per_section=[d["target"]] * 2, sections=(0, 1), resolution=50),
     "plot_stack_traces": lambda d: dict(history=HISTORY),
-    "plot_anatomy_precision": lambda d: dict(lattice=d["result"].lattice, eta=np.linspace(1, 100, d["result"].lattice.P), coords=d["target"]),
+    "plot_anatomy_precision": lambda d: dict(lattice=d["result"].lattice, anatomy_precision=np.linspace(1, 100, d["result"].lattice.n_control),
+                                             coords=d["target"]),
     "plot_stack_sd": lambda d: dict(coords=d["target"], sd=np.abs(d["target"][:, 1])),
 }
 
@@ -227,7 +229,7 @@ def test_domain_colors_follow_the_tree(pair):
     for level in model.levels[:-1]:                                                     # a coarse domain has the mean colour of its parts
         rgb, coarse = np.array([matplotlib.colors.to_rgb(c) for c in colors]), mp.domain_colors(level, model, level)
         for k, color in enumerate(coarse):
-            weights = model.pi_ * model.membership(level)[:, k]
+            weights = model.frequencies_ * model.membership(level)[:, k]
             np.testing.assert_allclose(matplotlib.colors.to_rgb(color), (rgb * weights[:, None]).sum(0) / weights.sum(), atol=3e-3)
 
 
@@ -239,8 +241,8 @@ def test_rigid_trace_reproduces_the_alignment(pair):
 
 def test_correspondences_reproduce_the_result(pair):
     matches, result = mp.correspondences(pair["result"], pair["domains"], (0, 1), pair["config"]), pair["result"]
-    np.testing.assert_allclose(matches["mass"], result.n, rtol=1e-10)
-    np.testing.assert_allclose(matches["outlier"], result.outlier_prob, rtol=1e-10)
+    np.testing.assert_allclose(matches["mass"], result.matched_mass, rtol=1e-10)
+    np.testing.assert_allclose(matches["outlier"], result.outlier_probability, rtol=1e-10)
     np.testing.assert_allclose(matches["responsibility"].sum(1) + matches["outlier"], 1.0)
 
 
@@ -355,5 +357,5 @@ def test_affine_part_is_removed_on_the_tissue(pair):
     lattice, coords = pair["result"].lattice, pair["result"].source_coords
     affine = lattice.nodes @ np.array([[0.02, -0.01], [0.03, 0.01]]) + [40.0, -25.0]
     np.testing.assert_allclose(without_affine(lattice, affine, coords), 0.0, atol=1e-8)
-    rest = lattice.displacement(coords, without_affine(lattice, pair["result"].theta, coords))
+    rest = lattice.displacement(coords, without_affine(lattice, pair["result"].coefficients, coords))
     np.testing.assert_allclose(np.c_[coords, np.ones(len(coords))].T @ rest / len(coords), 0.0, atol=1e-6)

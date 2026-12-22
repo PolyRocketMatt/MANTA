@@ -16,7 +16,8 @@ from conftest import make_slices
 
 
 def defaults(function):
-    return {name: p.default for name, p in inspect.signature(function).parameters.items() if p.default is not p.empty}
+    return {name: parameter.default for name, parameter in inspect.signature(function).parameters.items()
+            if parameter.default is not parameter.empty}
 
 
 @pytest.mark.parametrize("function, config, complete", [
@@ -38,9 +39,9 @@ def test_defaults_are_those_of_the_config(function, config, complete):
 
 def test_other_defaults():
     assert defaults(knn_graph)["k"] == DomainConfig.k_graph
-    assert defaults(plot_convergence)["tolerance"] == PairwiseConfig.point_tol
+    assert defaults(plot_convergence)["tolerance"] == PairwiseConfig.point_tolerance
     assert defaults(plot_convergence)["fold_threshold"] == PairwiseConfig.fold_threshold
-    assert defaults(plot_acceptance_test)["tolerance"] == PairwiseConfig.point_gate_tol
+    assert defaults(plot_acceptance_test)["tolerance"] == PairwiseConfig.point_gate_tolerance
     assert {RepresentationConfig().seed, DomainConfig().seed, PairwiseConfig().seed, PairwiseConfig().auto_seed, StackConfig().seed} == {42}
     assert RepresentationConfig().nmf_solver == "online"
 
@@ -58,16 +59,16 @@ def test_sparse_and_dense_input_agree(solver):
     results = [manta.fit_joint_representation(make_slices([500, 400], sparse=sparse), n_pcs=5, n_nmf=4, nmf_solver=solver, verbose=False)[1]
                for sparse in (True, False)]
     for sparse, dense in zip(*results):
-        for a, b in zip(sparse, dense):
-            np.testing.assert_allclose(a, b, rtol=1e-6, atol=1e-8)
+        for from_sparse, from_dense in zip(sparse, dense):
+            np.testing.assert_allclose(from_sparse, from_dense, rtol=1e-6, atol=1e-8)
 
 
 def test_dtype_of_the_embeddings():
     slices = make_slices([400, 300])
     model, single = manta.fit_joint_representation(slices, n_pcs=5, n_nmf=4, dtype=np.float32, verbose=False)
-    assert all(e.dtype == np.float32 for embedding in single for e in embedding)
+    assert all(array.dtype == np.float32 for embedding in single for array in embedding)
     double = model.transform(slices[0].X, verbose=False)
-    assert all(e.dtype == np.float64 for e in double)
+    assert all(array.dtype == np.float64 for array in double)
     np.testing.assert_allclose(single[0][0], double[0], rtol=1e-4, atol=1e-4)
 
 
@@ -76,10 +77,10 @@ def test_domain_posteriors_are_probabilities():
     _, embeddings = manta.fit_joint_representation(slices, n_pcs=5, n_nmf=4, verbose=False)
     model = manta.DomainModel(n_domains=6, levels=(2, 3), n_features=8).fit(slices, embeddings, verbose=False)
     refined = model.refine_3d([np.c_[s.coords, np.full(s.n_cells, s.z)] for s in slices], verbose=False)
-    for k, s in enumerate(slices):
+    for k, section in enumerate(slices):
         for level in model.levels:
             posteriors = model.posteriors(k, level)
-            assert posteriors.shape == (s.n_cells, level) and posteriors.min() >= 0
+            assert posteriors.shape == (section.n_cells, level) and posteriors.min() >= 0
             np.testing.assert_allclose(posteriors.sum(1), 1.0)
         np.testing.assert_allclose(refined[k].sum(1), 1.0)
     assert model.prior().sum() == pytest.approx(1.0)

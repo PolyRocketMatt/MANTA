@@ -1,36 +1,39 @@
 """
-Turn pairwise posteriors into a 3D reconstruction.
+Assembly of a stack: turn the posteriors of the pairwise registrations into one correction per section.
 
-Every section k carries an unknown sectioning artefact u_k (a displacement field on the common lattice) and the
-anatomy changes along z by M_k. A one-sided pairwise registration k -> l observes the difference
+Every section k carries an unknown sectioning artefact u_k (a displacement field on the common lattice), and the
+anatomy changes along z by M_k. A one-sided registration of section k onto section l observes the difference
 
     d_kl  ~=  v_l - v_k,          v_k = u_k + M_k,
 
 through the Laplace approximation of its data log-likelihood (information matrix I_e, linear term b_e). Priors:
 
-    u_k   ~ N(0, (beta L2 + beta0 I)^-1)                 independent across sections ("white" in z)
-    M     : second-order random walk along z per control point, precision eta_p (learned, ARD),
+    u_k   ~ N(0, (beta L2 + beta0 I)^-1)                 independent across sections
+    M     : second-order random walk along z per control point, with a learned precision eta_p,
             plus weak spatial smoothness (gamma) and a weak ridge (eps_M)
-    tau_e ~ Gamma(nu_p / 2, nu_p / 2)                     robust weight of pair e (clipped to <= 1)
+    tau_e ~ Gamma(nu_p / 2, nu_p / 2)                    robust weight of pair e (clipped to [0.001, 1])
 
-Artefacts are inconsistent between neighbours, anatomy changes smoothly with z; the posterior separates the two
-(a Wiener filter along z). All conditionals are Gaussian or Gamma; expectations needed by the hyper-parameter
-updates are estimated with exact posterior samples obtained by perturb-and-MAP.
+Artefacts are inconsistent between neighbours, whereas anatomy changes smoothly along z; the posterior separates the
+two. All conditionals are Gaussian or Gamma. The expectations needed by the updates of the precisions are estimated
+from exact posterior samples obtained by perturb-and-MAP.
 
-The unknowns are stacked as [v_1, ..., v_K, u_1, ..., u_K], each block holding the x-components of all control
-points followed by the y-components (2P values).
+The unknowns are stacked as [v_1, ..., v_K, u_1, ..., u_K]. Each block holds the x-components of all control points
+followed by the y-components (2 * n_control values).
 
-Notation in the code
+Symbols and names in the code
+    u, M                 artefact_fields, anatomy_fields
     beta                 artefact_precision          (bending precision of u)
     beta0                artefact_ridge              (magnitude precision of u)
     eta                  anatomy_precision           (per control point, along z)
     gamma                anatomy_spatial_precision   (bending precision of M)
     eps_M                anatomy_ridge
     tau                  pair_weights
+    nu_p                 StackConfig.pair_dof
+    I_e, b_e             information, linear_term
 
-Optional refinements (StackConfig toggles, all off by default)
+Options of StackConfig that are off by default
     auto_scales   artefact scale estimated from the pair fields (method of moments) instead of artefact_scale
-    calibrate     posterior samples inflated by the dispersion of the pair misfit (quasi-likelihood)
+    calibrate     posterior samples inflated by the dispersion of the pair misfit
     solver="cg"   Jacobi-preconditioned conjugate gradients instead of a sparse LU (no fill-in, less memory)
 """
 from __future__ import annotations
@@ -56,40 +59,114 @@ class StackResult:
     """
     Result of :func:`assemble`.
 
-    Holds the per-section artefact fields ``u`` (posterior mean), the anatomical fields ``M``, posterior samples
-    ``u_samples``, robust pair weights ``tau`` and the learned precisions. Use :meth:`aligned`, :meth:`aligned_sd`
-    and :meth:`xyz` to obtain corrected coordinates.
+    Attributes
+    ----------
+    lattice : Lattice
+        Lattice of all fields.
+    z : (n_sections,) array
+        Section positions.
+    artefact_fields : (n_sections, n_control, 2) array
+        Posterior mean of the artefact of every section.
+    anatomy_fields : (n_sections, n_control, 2) array
+        Posterior mean of the anatomical displacement of every section.
+    artefact_samples : (n_samples, n_sections, n_control, 2) array
+        Posterior samples of the artefact fields.
+    pair_weights : dict
+        ``{(source, target): weight}``, the robust weight of every pair.
+    artefact_precision : float
+        Bending precision of the artefacts.
+    anatomy_precision : (n_control,) array
+        Precision of the anatomy along z at every control point.
+    history : list of dict
+        Precisions and pair weights after every iteration.
+    dispersion : float
+        Dispersion of the pair misfit by which ``artefact_samples`` were inflated (``StackConfig.calibrate``).
+    artefact_scale : float or None
+        Artefact scale estimated from the pairs, in the units of the coordinates (``StackConfig.auto_scales``).
     """
 
     lattice: Lattice
     z: np.ndarray
-    u: np.ndarray                    # (K, P, 2) posterior mean artefact fields
-    M: np.ndarray                    # (K, P, 2) posterior mean anatomical fields
-    u_samples: np.ndarray            # (S, K, P, 2) posterior samples of the artefact fields
-    tau: dict                        # {(k, l): robust weight of the pair}
-    beta: float                      # artefact bending precision
-    eta: np.ndarray                  # (P,) anatomy precision along z per control point
+    artefact_fields: np.ndarray
+    anatomy_fields: np.ndarray
+    artefact_samples: np.ndarray
+    pair_weights: dict
+    artefact_precision: float
+    anatomy_precision: np.ndarray
     history: list = field(default_factory=list)
-    dispersion: float = 1.0          # pair-misfit dispersion applied to u_samples (StackConfig.calibrate)
-    artefact_scale_um: float | None = None   # data-driven artefact scale (StackConfig.auto_scales)
+    dispersion: float = 1.0
+    artefact_scale: float | None = None
 
     def correction(self, k: int, points) -> np.ndarray:
-        """Artefact displacement of section k at ``points``."""
-        return self.lattice.displacement(points, self.u[k])
+        """
+        Artefact displacement of section k, which :meth:`aligned` subtracts.
+
+        Parameters
+        ----------
+        k : int
+            Index of the section.
+        points : (n_points, 2) array
+            Positions in the frame of the section.
+
+        Returns
+        -------
+        (n_points, 2) array
+        """
+        return self.lattice.displacement(points, self.artefact_fields[k])
 
     def aligned(self, k: int, points) -> np.ndarray:
-        """Aligned (artefact-free) 2D positions of the cells of section k."""
+        """
+        Aligned 2D positions of points of section k, i.e. without the artefact.
+
+        Parameters
+        ----------
+        k : int
+            Index of the section.
+        points : (n_points, 2) array
+            Positions in the frame of the section.
+
+        Returns
+        -------
+        (n_points, 2) array
+        """
         points = np.asarray(points, float)
         return points - self.correction(k, points)
 
     def aligned_sd(self, k: int, points) -> np.ndarray:
-        """Posterior sd (rms of the two components) of the aligned positions."""
+        """
+        Posterior standard deviation of the aligned positions of section k.
+
+        Parameters
+        ----------
+        k : int
+            Index of the section.
+        points : (n_points, 2) array
+            Positions in the frame of the section.
+
+        Returns
+        -------
+        (n_points,) array
+            Rms of the two components, in the units of the coordinates.
+        """
         basis = self.lattice.basis(points)
-        sample_displacements = np.stack([basis @ sample[k] for sample in self.u_samples])
+        sample_displacements = np.stack([basis @ sample[k] for sample in self.artefact_samples])
         return np.sqrt(sample_displacements.var(0).mean(1))
 
     def xyz(self, k: int, points) -> np.ndarray:
-        """Aligned 3D positions (x, y, z) of the cells of section k."""
+        """
+        Aligned 3D positions of points of section k.
+
+        Parameters
+        ----------
+        k : int
+            Index of the section.
+        points : (n_points, 2) array
+            Positions in the frame of the section.
+
+        Returns
+        -------
+        (n_points, 3) array
+        """
         aligned = self.aligned(k, points)
         return np.c_[aligned, np.full(len(aligned), self.z[k])]
 
@@ -115,7 +192,7 @@ def _z_stencils(z: np.ndarray):
 def _cg_solver(system):
     """Solver function for the SPD stack precision using Jacobi-preconditioned conjugate gradients."""
     diagonal = system.diagonal()
-    preconditioner = LinearOperator(system.shape, matvec=lambda x: x / diagonal) # type: ignore
+    preconditioner = LinearOperator(system.shape, matvec=lambda vector: vector / diagonal)  # type: ignore
     system = system.tocsr()
 
     def solve(rhs):
@@ -127,18 +204,18 @@ def _cg_solver(system):
 
 def _artefact_scale_from_pairs(slices_coords: list, pairs: dict, lattice: Lattice) -> float | None:
     """
-    Method-of-moments artefact scale (um).
+    Method-of-moments artefact scale, in the units of the coordinates.
 
-    For consecutive adjacent pairs, the second difference d_{k+1,k+2} - d_{k,k+1} ~= a_{k+2} - 2 a_{k+1} + a_k
-    (plus smooth anatomy) has variance 6 sigma_a^2 per component for independent artefacts, so
-    sigma_a ~= rms(second difference) / sqrt(6). The median over k is returned (None if fewer than 3 sections).
+    For consecutive adjacent pairs, the second difference d_{k+1,k+2} - d_{k,k+1} ~= u_{k+2} - 2 u_{k+1} + u_k
+    (plus smooth anatomy) has variance 6 sigma_u^2 per component for independent artefacts, so
+    sigma_u ~= rms(second difference) / sqrt(6). The median over k is returned (None if fewer than 3 sections).
     """
     estimates = []
     n_sections = len(slices_coords)
     for k in range(n_sections - 2):
         if (k, k + 1) in pairs and (k + 1, k + 2) in pairs:
             basis = lattice.basis(slices_coords[k + 1])
-            second_difference = basis @ (pairs[(k + 1, k + 2)].post_theta - pairs[(k, k + 1)].post_theta)
+            second_difference = basis @ (pairs[(k + 1, k + 2)].posterior_coefficients - pairs[(k, k + 1)].posterior_coefficients)
             estimates.append(float(np.sqrt((second_difference ** 2).sum(1).mean() / 2.0) / np.sqrt(6.0)))
     return float(np.median(estimates)) if estimates else None
 
@@ -152,29 +229,36 @@ def assemble(
     verbose: bool = True,
 ) -> StackResult:
     """
-    Combine one-sided pairwise registrations into per-section artefact corrections.
+    Combine pairwise registrations into one artefact correction per section.
 
     Parameters
     ----------
-    slices_coords : list of (N_k, 2) arrays (rigid frame).
-    z : (K,) section positions.
-    pairs : dict {(k, l): NonRigidAlignment} with k < l, all on the same final lattice.
-    config : :class:`StackConfig` (defaults if None).
-    extent : tissue extent used to scale the priors (default: extent of all sections).
-    verbose : show a progress bar.
+    slices_coords : list of (n_cells, 2) arrays
+        Cell positions of every section, ordered by z and in one rigid frame.
+    z : (n_sections,) array
+        Section positions.
+    pairs : dict
+        ``{(source, target): result}`` with source < target, all on the same posterior lattice. The results are
+        :class:`~manta.NonRigidAlignment` or :class:`~manta.reconstruction.reconcile.PairConstraint`.
+    config : StackConfig, optional
+        Configuration of the assembly.
+    extent : float, optional
+        Tissue extent that scales the priors (default: extent of all sections).
+    verbose : bool
+        Show a progress bar.
 
     Returns
     -------
     StackResult
     """
-    cfg = config or StackConfig()
-    rng = np.random.default_rng(cfg.seed)
+    config = config or StackConfig()
+    rng = np.random.default_rng(config.seed)
     z = np.asarray(z, float)
     n_sections = len(z)
 
     # Common lattice and sizes
-    lattice = next(iter(pairs.values())).post_lattice
-    n_control = lattice.P
+    lattice = next(iter(pairs.values())).posterior_lattice
+    n_control = lattice.n_control
     n_params = 2 * n_control                       # x- and y-components of one field
     n_total = n_sections * n_params                # all v (or all u) fields
     if extent is None:
@@ -189,17 +273,17 @@ def assemble(
     bending_stencils_xy = sp.block_diag([bending_stencils, bending_stencils]).tocsr()
 
     # Artefact scale: configured, or estimated from the pair fields (auto_scales)
-    artefact_scale = cfg.artefact_scale
-    artefact_scale_um = None
-    if cfg.auto_scales:
-        artefact_scale_um = _artefact_scale_from_pairs(slices_coords, pairs, lattice)
-        if artefact_scale_um is not None:
-            artefact_scale = artefact_scale_um / extent
+    artefact_scale = config.artefact_scale
+    estimated_scale = None
+    if config.auto_scales:
+        estimated_scale = _artefact_scale_from_pairs(slices_coords, pairs, lattice)
+        if estimated_scale is not None:
+            artefact_scale = estimated_scale / extent
 
     # Artefact prior: bending precision beta and ridge beta0
     artefact_precision_init = _alpha_from_scale(n_control, extent, artefact_scale)
     artefact_precision = artefact_precision_init
-    ridge_scale = artefact_scale if cfg.ridge_scale is None or cfg.auto_scales else cfg.ridge_scale
+    ridge_scale = artefact_scale if config.ridge_scale is None or config.auto_scales else config.ridge_scale
     artefact_ridge_init = 1.0 / (ridge_scale * extent) ** 2
     artefact_ridge = artefact_ridge_init
 
@@ -207,48 +291,48 @@ def assemble(
     z_stencils, z_weights = _z_stencils(z)
     z_span = max(z.max() - z.min(), 1e-9)
     z_wavelength = z_span / 2.0
-    anatomy_amplitude = cfg.anatomy_scale * extent
+    anatomy_amplitude = config.anatomy_scale * extent
     anatomy_precision_init = max(n_sections - 2, 1) / (
         anatomy_amplitude ** 2 * (2 * np.pi / z_wavelength) ** 4 * z_span / 2.0
     )
     anatomy_precision = np.full(n_control, anatomy_precision_init)
-    anatomy_spatial_precision = cfg.anatomy_spatial * artefact_precision_init
+    anatomy_spatial_precision = config.anatomy_spatial * artefact_precision_init
     anatomy_ridge = 1.0 / extent ** 2
 
     # Robust pair weights
     pair_weights = {pair: 1.0 for pair in pairs}
 
     # Square-root factors of the pair information matrices (I_e = F F^T), used to draw perturbations
-    info_factors = {}
+    information_factors = {}
     for pair, result in pairs.items():
-        eigenvalues, eigenvectors = np.linalg.eigh(result.info)
-        info_factors[pair] = eigenvectors * np.sqrt(np.maximum(eigenvalues, 0.0))
+        eigenvalues, eigenvectors = np.linalg.eigh(result.information)
+        information_factors[pair] = eigenvectors * np.sqrt(np.maximum(eigenvalues, 0.0))
 
-    # Sparsified pair information matrices (entries below info_tol * max|diag| dropped)
-    sparse_info = {}
+    # Sparsified pair information matrices (entries below information_tolerance * max|diag| dropped)
+    sparse_information = {}
     for pair, result in pairs.items():
-        threshold = cfg.info_tol * np.abs(np.diag(result.info)).max()
-        sparse_info[pair] = sp.coo_matrix(np.where(np.abs(result.info) > threshold, result.info, 0.0))
+        threshold = config.information_tolerance * np.abs(np.diag(result.information)).max()
+        sparse_information[pair] = sp.coo_matrix(np.where(np.abs(result.information) > threshold, result.information, 0.0))
 
     history = []
 
     def build_system():
         """Posterior precision and right-hand side of the stacked unknowns [v; u]."""
 
-        # Data term: every pair constrains v_l - v_k
-        rows, cols, vals = [], [], []
+        # Data term: every pair constrains v_target - v_source
+        rows, cols, values = [], [], []
         rhs = np.zeros(2 * n_total)
-        for (k, l), result in pairs.items():
-            info = sparse_info[(k, l)]
-            linear_term = result.info @ result.theta_stacked + result.prior_grad
-            for section_p, sign_p in ((k, -1.0), (l, 1.0)):
-                rhs[section_p * n_params:(section_p + 1) * n_params] += pair_weights[(k, l)] * sign_p * linear_term
-                for section_q, sign_q in ((k, -1.0), (l, 1.0)):
-                    rows.append(info.row + section_p * n_params)
-                    cols.append(info.col + section_q * n_params)
-                    vals.append(pair_weights[(k, l)] * sign_p * sign_q * info.data)
+        for (source, target), result in pairs.items():
+            information = sparse_information[(source, target)]
+            linear_term = result.information @ result.stacked_coefficients + result.prior_gradient
+            for row_section, row_sign in ((source, -1.0), (target, 1.0)):
+                rhs[row_section * n_params:(row_section + 1) * n_params] += pair_weights[(source, target)] * row_sign * linear_term
+                for column_section, column_sign in ((source, -1.0), (target, 1.0)):
+                    rows.append(information.row + row_section * n_params)
+                    cols.append(information.col + column_section * n_params)
+                    values.append(pair_weights[(source, target)] * row_sign * column_sign * information.data)
         data_precision = sp.csr_matrix(
-            (np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=(n_total, n_total)
+            (np.concatenate(values), (np.concatenate(rows), np.concatenate(cols))), shape=(n_total, n_total)
         )
 
         # Prior precision of the anatomy M = v - u and of the artefacts u
@@ -274,14 +358,14 @@ def assemble(
         perturbation = np.zeros(2 * n_total)
 
         # Data term
-        for (k, l), factor in info_factors.items():
-            noise = np.sqrt(pair_weights[(k, l)]) * (factor @ rng.standard_normal(factor.shape[1]))
-            perturbation[l * n_params:(l + 1) * n_params] += noise
-            perturbation[k * n_params:(k + 1) * n_params] -= noise
+        for (source, target), factor in information_factors.items():
+            noise = np.sqrt(pair_weights[(source, target)]) * (factor @ rng.standard_normal(factor.shape[1]))
+            perturbation[target * n_params:(target + 1) * n_params] += noise
+            perturbation[source * n_params:(source + 1) * n_params] -= noise
 
         # Prior on u
         artefact_noise = np.concatenate(
-            [np.sqrt(artefact_precision) * (bending_stencils_xy.T @ rng.standard_normal(bending_stencils_xy.shape[0])) # type: ignore
+            [np.sqrt(artefact_precision) * (bending_stencils_xy.T @ rng.standard_normal(bending_stencils_xy.shape[0]))  # type: ignore
              for _ in range(n_sections)]
         )
         artefact_noise += np.sqrt(artefact_ridge) * rng.standard_normal(n_total)
@@ -291,8 +375,8 @@ def assemble(
             sp.csr_matrix(np.diag(np.sqrt(z_weights)) @ z_stencils),
             sp.diags(np.sqrt(np.r_[anatomy_precision, anatomy_precision])),
         )
-        anatomy_noise = (z_factor.T @ rng.standard_normal(z_factor.shape[0]) # type: ignore
-                         if z_factor.shape[0] else np.zeros(n_total))        # type: ignore
+        anatomy_noise = (z_factor.T @ rng.standard_normal(z_factor.shape[0])  # type: ignore
+                         if z_factor.shape[0] else np.zeros(n_total))  # type: ignore
         anatomy_noise = anatomy_noise + np.concatenate(
             [np.sqrt(anatomy_spatial_precision)
              * (bending_stencils_xy.T @ rng.standard_normal(bending_stencils_xy.shape[0]))  # type: ignore
@@ -304,21 +388,21 @@ def assemble(
         perturbation[n_total:] += artefact_noise - anatomy_noise
         return perturbation
 
-    for iteration in tqdm(range(cfg.n_iter), desc="Stacking", disable=not verbose):
+    for iteration in tqdm(range(config.n_iter), desc="Stacking", disable=not verbose):
         # Posterior mean and samples
         system, rhs = build_system()
-        if cfg.solver == "cg":
+        if config.solver == "cg":
             solve = _cg_solver(system)
         else:
             solve = splu(system).solve
         mean = solve(rhs)
-        samples = np.stack([solve(rhs + sample_perturbation()) for _ in range(cfg.n_samples)])
+        samples = np.stack([solve(rhs + sample_perturbation()) for _ in range(config.n_samples)])
         total_samples = samples[:, :n_total].reshape(-1, n_sections, n_params)       # v
         artefact_samples = samples[:, n_total:].reshape(-1, n_sections, n_params)    # u
         anatomy_samples = total_samples - artefact_samples                           # M
 
         # Hyper-parameters (Gamma posterior means from the sampled expectations)
-        if cfg.learn:
+        if config.learn_precisions:
             expected_artefact_energy = np.mean(
                 [sum(float(sample[k] @ (bending_precision_xy @ sample[k])) for k in range(n_sections))
                  for sample in artefact_samples]
@@ -326,13 +410,13 @@ def assemble(
             artefact_precision = (1.0 + n_sections * (n_params - 6) / 2.0) / (
                 1.0 / artefact_precision_init + 0.5 * expected_artefact_energy
             )
-            if cfg.learn_ridge:
+            if config.learn_ridge:
                 expected_artefact_norm = np.mean([float((sample ** 2).sum()) for sample in artefact_samples])
                 artefact_ridge = (1.0 + n_sections * n_params / 2.0) / (
                     1.0 / artefact_ridge_init + 0.5 * expected_artefact_norm
                 )
             if len(z_weights):
-                second_differences = np.einsum("rk,skn->srn", z_stencils, anatomy_samples)   # (S, R, n)
+                second_differences = np.einsum("rk,skn->srn", z_stencils, anatomy_samples)   # (n_samples, n_stencils, n_params)
                 expected_anatomy_energy = (z_weights[None, :, None] * second_differences ** 2).sum(1).mean(0)
                 expected_anatomy_energy = expected_anatomy_energy[:n_control] + expected_anatomy_energy[n_control:]
                 anatomy_precision = (1.0 + (n_sections - 2)) / (
@@ -340,67 +424,81 @@ def assemble(
                 )
 
         # Robust pair weights from the expected misfit of every pair
-        if cfg.robust:
-            for (k, l), result in pairs.items():
-                pair_mode = result.theta_stacked
+        if config.robust:
+            for (source, target), result in pairs.items():
+                pair_mode = result.stacked_coefficients
                 misfits = []
-                for s in range(len(total_samples)):
-                    delta = total_samples[s, l] - total_samples[s, k] - pair_mode
-                    misfits.append(float(delta @ (result.info @ delta) - 2 * delta @ result.prior_grad))
+                for sample in total_samples:
+                    delta = sample[target] - sample[source] - pair_mode
+                    misfits.append(float(delta @ (result.information @ delta) - 2 * delta @ result.prior_gradient))
                 expected_misfit = max(np.mean(misfits), 0.0)
-                pair_weights[(k, l)] = float(
-                    np.clip((cfg.pair_dof + result.dof) / (cfg.pair_dof + expected_misfit), 1e-3, 1.0)
+                pair_weights[(source, target)] = float(
+                    np.clip((config.pair_dof + result.dof) / (config.pair_dof + expected_misfit), 1e-3, 1.0)
                 )
 
         history.append(
-            dict(iter=iteration, beta=float(artefact_precision), beta0=float(artefact_ridge),
-                 eta_mean=float(np.mean(anatomy_precision)), tau_min=float(min(pair_weights.values())),
-                 tau_mean=float(np.mean(list(pair_weights.values()))))
+            dict(iteration=iteration, artefact_precision=float(artefact_precision), artefact_ridge=float(artefact_ridge),
+                 anatomy_precision_mean=float(np.mean(anatomy_precision)),
+                 pair_weight_min=float(min(pair_weights.values())),
+                 pair_weight_mean=float(np.mean(list(pair_weights.values()))))
         )
 
     # Posterior means of u and M per section
-    artefact_mean = mean[n_total:].reshape(n_sections, n_params) # type: ignore
-    total_mean = mean[:n_total].reshape(n_sections, n_params) # type: ignore
+    artefact_mean = mean[n_total:].reshape(n_sections, n_params)  # type: ignore
+    total_mean = mean[:n_total].reshape(n_sections, n_params)  # type: ignore
 
     # Calibration: inflate the sample spread by the median pair-misfit dispersion (never deflate)
     dispersion = 1.0
-    if cfg.calibrate:
+    if config.calibrate:
         ratios = []
-        for (k, l), result in pairs.items():
+        for (source, target), result in pairs.items():
             misfits = []
-            for s in range(len(total_samples)): # type: ignore
-                delta = total_samples[s, l] - total_samples[s, k] - result.theta_stacked # type: ignore
-                misfits.append(float(delta @ (result.info @ delta) - 2 * delta @ result.prior_grad))
+            for sample in total_samples:  # type: ignore
+                delta = sample[target] - sample[source] - result.stacked_coefficients
+                misfits.append(float(delta @ (result.information @ delta) - 2 * delta @ result.prior_gradient))
             ratios.append(max(np.mean(misfits), 0.0) / max(result.dof, 1e-9))
         dispersion = float(max(1.0, np.median(ratios)))
-        artefact_samples = artefact_mean[None] + np.sqrt(dispersion) * (artefact_samples - artefact_mean[None]) # type: ignore
+        artefact_samples = artefact_mean[None] + np.sqrt(dispersion) * (artefact_samples - artefact_mean[None])  # type: ignore
 
     return StackResult(
         lattice=lattice,
         z=z,
-        u=np.stack([_unstack_theta(x) for x in artefact_mean]),
-        M=np.stack([_unstack_theta(x) for x in total_mean - artefact_mean]),
-        u_samples=np.stack([[_unstack_theta(x) for x in sample] for sample in artefact_samples]), # type: ignore
-        tau=pair_weights,
-        beta=float(artefact_precision),
-        eta=anatomy_precision,
+        artefact_fields=np.stack([_unstack_theta(section) for section in artefact_mean]),
+        anatomy_fields=np.stack([_unstack_theta(section) for section in total_mean - artefact_mean]),
+        artefact_samples=np.stack([[_unstack_theta(section) for section in sample] for sample in artefact_samples]),  # type: ignore
+        pair_weights=pair_weights,
+        artefact_precision=float(artefact_precision),
+        anatomy_precision=anatomy_precision,
         history=history,
         dispersion=dispersion,
-        artefact_scale_um=artefact_scale_um,
+        artefact_scale=estimated_scale,
     )
 
 
-def chain_alignment(pairs: dict, K: int, anchor: int | None = None) -> np.ndarray:
+def chain_alignment(pairs: dict, n_sections: int, anchor: int | None = None) -> np.ndarray:
     """
-    Baseline: compose adjacent pair fields towards an anchor section (linearised).
+    Baseline: add up the fields of adjacent pairs towards an anchor section.
 
-    Returns (K, P, 2) corrections c_k such that aligned = x - B(x) c_k.
+    Parameters
+    ----------
+    pairs : dict
+        ``{(source, target): result}`` with source < target, containing all adjacent pairs.
+    n_sections : int
+        Number of sections.
+    anchor : int, optional
+        Index of the section that stays in place (default: the middle one).
+
+    Returns
+    -------
+    (n_sections, n_control, 2) array
+        Coefficients of the correction of every section, to be subtracted from its coordinates. The fields are added
+        without composing them, which is accurate for small displacements.
     """
-    anchor = K // 2 if anchor is None else anchor
-    n_control = next(iter(pairs.values())).post_lattice.P
-    corrections = np.zeros((K, n_control, 2))
-    for k in range(anchor + 1, K):
-        corrections[k] = corrections[k - 1] + pairs[(k - 1, k)].post_theta
+    anchor = n_sections // 2 if anchor is None else anchor
+    n_control = next(iter(pairs.values())).posterior_lattice.n_control
+    corrections = np.zeros((n_sections, n_control, 2))
+    for k in range(anchor + 1, n_sections):
+        corrections[k] = corrections[k - 1] + pairs[(k - 1, k)].posterior_coefficients
     for k in range(anchor - 1, -1, -1):
-        corrections[k] = corrections[k + 1] - pairs[(k, k + 1)].post_theta
+        corrections[k] = corrections[k + 1] - pairs[(k, k + 1)].posterior_coefficients
     return corrections

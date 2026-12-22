@@ -20,7 +20,22 @@ class ColorScale:
     """
     Mapping from values to colours, with its colour bar.
 
-    Panels that use the *same object* share one colour bar. ``extend`` marks the ends at which values are clipped.
+    Panels that use the *same object* share one colour bar.
+
+    Parameters
+    ----------
+    cmap : str
+        Matplotlib colour map.
+    vmin, vmax : float
+        Limits of the colours.
+    label : str
+        Label of the colour bar.
+    extend : {"neither", "min", "max", "both"}
+        Ends at which values are clipped; they are marked by a triangle.
+    log : bool
+        Use a logarithmic scale.
+    ticks, ticktext : sequence, optional
+        Positions and labels of the ticks (default: chosen automatically).
     """
     cmap: str
     vmin: float
@@ -39,10 +54,25 @@ class ColorScale:
 
         Parameters
         ----------
+        values : array
+            Data shown with the scale; NaN is ignored.
+        cmap : str
+            Matplotlib colour map.
+        label : str
+            Label of the colour bar.
+        vmin, vmax : float, optional
+            Limits of the colours.
         center : float, optional
             Use limits symmetric around this value (diverging colour maps).
         percentile : float
             Percentile of the data at which an automatic limit is placed. Clipping is recorded in ``extend``.
+        **kwargs
+            Other fields of the scale, such as ``log`` or ``ticks``.
+
+        Returns
+        -------
+        ColorScale
+            The new scale.
         """
         finite = np.asarray(values, float)
         finite = finite[np.isfinite(finite)]
@@ -108,7 +138,7 @@ class Line:
 
 @dataclass(eq=False)
 class Band:
-    """Shaded area between two curves (``horizontal``: between two x curves over y)."""
+    """Shaded area between the curves ``low`` and ``high`` over ``x``."""
     x: Any
     low: Any
     high: Any
@@ -227,8 +257,32 @@ class Panel:
     """
     One panel of a figure.
 
-    ``kind`` is ``"xy"`` (two scaled axes), ``"map"`` (tissue: equal units on both axes, no axes, a scale bar),
-    ``"3d"`` or ``"blank"`` (text only).
+    Parameters
+    ----------
+    marks : list
+        Marks such as :class:`Points` and :class:`Line`, drawn in their order, the last one on top.
+    kind : {"xy", "map", "3d", "blank"}
+        Two scaled axes; tissue (equal units on both axes, a scale bar instead of axes); three dimensions; text only.
+    title : str
+        Title above the panel.
+    x, y, z : Axis
+        Description of the axes.
+    aspect : float, optional
+        Height / width; not used for maps, whose shape follows from their limits.
+    scalebar : float, optional
+        Length of the scale bar of a map in data units; 0 for none (default: chosen automatically).
+    unit : str
+        Unit of the scale bar.
+    colorbar : bool
+        Draw colour bars.
+    legend : str, optional
+        "auto" (free corner), a corner such as "upper left", "figure" (below all panels) or None.
+    row_label : str
+        Label at the left of a row of panels.
+    view : (float, float)
+        Elevation and azimuth of a 3D panel in degrees.
+    box : (float, float, float), optional
+        Relative side lengths of a 3D panel.
     """
     marks: list = field(default_factory=list)
     kind: str = "xy"

@@ -5,7 +5,7 @@ from ..core.graph import median_spacing
 
 
 def _occupied_area(points: np.ndarray, spacing: float | None = None) -> float:
-    """Area covered by cells: number of occupied pixels of side 2 * spacing."""
+    """Area covered by cells: total area of the occupied pixels of side 2 * spacing (default: median spacing)."""
     spacing = median_spacing(points) if spacing is None else spacing
     pixel = 2.0 * spacing
     index = np.floor((points - points.min(0)) / pixel).astype(np.int64)
@@ -13,20 +13,25 @@ def _occupied_area(points: np.ndarray, spacing: float | None = None) -> float:
 
 
 def _alpha_from_scale(n_control: int, extent: float, scale: float) -> float:
-    """Bending precision such that E[theta^T L theta] (= (P - 3) / alpha) equals the bending energy of a field of
-    amplitude ``scale * extent`` and wavelength ``extent / 2`` over an extent x extent box."""
+    """
+    Smoothness precision alpha that matches the expected deformation amplitude ``scale * extent``.
+
+    Under the smoothness prior the bending energy theta^T L theta of one component has the expectation
+    (n_control - 3) / alpha. It is set equal to the bending energy of a field of amplitude ``scale * extent`` and
+    wavelength ``extent / 2`` over an extent x extent box.
+    """
     amplitude = scale * extent
-    wavenumber4 = (2 * np.pi / (0.5 * extent)) ** 4
-    return (n_control - 3) / (amplitude ** 2 * wavenumber4 * extent ** 2 / 2.0)
+    wavenumber_power4 = (2 * np.pi / (0.5 * extent)) ** 4
+    return (n_control - 3) / (amplitude ** 2 * wavenumber_power4 * extent ** 2 / 2.0)
 
 
-def _stack_theta(theta: np.ndarray) -> np.ndarray:
-    """(P, 2) -> (2P,) with the x-component first."""
-    return np.concatenate([theta[:, 0], theta[:, 1]])
+def _stack_theta(coefficients: np.ndarray) -> np.ndarray:
+    """Coefficients (n_control, 2) as one vector (2 n_control,), all x-components first."""
+    return np.concatenate([coefficients[:, 0], coefficients[:, 1]])
 
 
 def _unstack_theta(stacked: np.ndarray) -> np.ndarray:
-    """(2P,) -> (P, 2)."""
+    """Inverse of :func:`_stack_theta`: (2 n_control,) -> (n_control, 2)."""
     n_control = len(stacked) // 2
     return np.stack([stacked[:n_control], stacked[n_control:]], 1)
 

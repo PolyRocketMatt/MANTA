@@ -22,7 +22,7 @@ def test_bidirectional_results_belong_to_their_pair(domain_arguments, fast_confi
     runs = [align_bidirectional(*arguments, skip=1, config=fast_config(), n_jobs=n_jobs, verbose=False) for n_jobs in (1, 3)]
     expected = [(0, 1), (0, 2), (1, 2), (1, 3), (2, 3)]
     for forward, backward in runs:
-        assert list(forward) == expected and list(backward) == [(l, k) for k, l in expected]
+        assert list(forward) == expected and list(backward) == [(target, source) for source, target in expected]
         for (source, target), result in (forward | backward).items():
             assert len(result.source_coords) == len(coords[source])
             np.testing.assert_array_equal(result.target_coords, coords[target])
@@ -75,7 +75,7 @@ def test_reconstruct(bidirectional, fast_config, capfd):
     assert (result.registrations is not None) == bidirectional
     points = result.all_xyz()
     assert points.shape == (sum(s.n_cells for s in slices), 3) and np.isfinite(points).all()
-    assert np.isfinite(result.uncertainty(1)).all() and len(result.pair_table()) == 5
+    assert np.isfinite(result.aligned_sd(1)).all() and len(result.pair_table()) == 5
     assert [len(p) for p in result.refined_posteriors] == [s.n_cells for s in slices]
 
 

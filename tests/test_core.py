@@ -23,10 +23,11 @@ def test_mesh_kernel_sum_matches_the_exact_sum():
 def test_refinement_preserves_the_field():
     rng = np.random.default_rng(0)
     lattice = Lattice.from_bounds([0, 0], [100, 60], 20.0)
-    theta, points = rng.normal(size=(lattice.P, 2)), rng.uniform([0, 0], [100, 60], (500, 2))
-    fine, fine_theta = lattice.refine_theta(theta)
-    assert fine.h == lattice.h / 2
-    np.testing.assert_allclose(fine.displacement(points, fine_theta), lattice.displacement(points, theta), atol=1e-12)
+    coefficients, points = rng.normal(size=(lattice.n_control, 2)), rng.uniform([0, 0], [100, 60], (500, 2))
+    fine_lattice, fine_coefficients = lattice.refine_coefficients(coefficients)
+    assert fine_lattice.spacing == lattice.spacing / 2
+    np.testing.assert_allclose(fine_lattice.displacement(points, fine_coefficients),
+                               lattice.displacement(points, coefficients), atol=1e-12)
 
 
 def test_basis_is_a_partition_of_unity_with_correct_derivatives():

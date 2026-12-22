@@ -6,22 +6,25 @@ import random
 
 import numpy as np
 
+
 __all__ = ["set_seed", "check_random_state"]
 
 
 def set_seed(seed: int, deterministic_torch: bool = True) -> None:
-    """Seed every random number generator MANTA may touch.
-
-    MANTA's own functions take explicit ``seed`` arguments and never use global state, so identical inputs, configs,
-    seeds and backend give identical results. ``set_seed`` additionally seeds Python, NumPy's legacy global
-    generator and (if installed) PyTorch, which matters for user code built around MANTA.
+    """
+    Seed the global random number generators of Python, NumPy and PyTorch.
 
     Parameters
     ----------
     seed : int
         Seed value.
     deterministic_torch : bool
-        Also enable deterministic PyTorch algorithms (bitwise reproducible CUDA kernels).
+        Also make PyTorch use deterministic algorithms where it has them.
+
+    Notes
+    -----
+    MANTA does not need this function: its own functions take their seeds from arguments and configurations and do not
+    use the global generators. It is meant for user code around MANTA.
     """
     random.seed(seed)
     np.random.seed(seed)
@@ -36,7 +39,18 @@ def set_seed(seed: int, deterministic_torch: bool = True) -> None:
 
 
 def check_random_state(seed) -> np.random.Generator:
-    """Return a :class:`numpy.random.Generator` from ``None``, an int or an existing generator."""
+    """
+    Turn a seed into a random number generator.
+
+    Parameters
+    ----------
+    seed : None, int or numpy.random.Generator
+        A generator is returned unchanged; None gives a generator with an unpredictable seed.
+
+    Returns
+    -------
+    numpy.random.Generator
+    """
     if isinstance(seed, np.random.Generator):
         return seed
-    return np.random.default_rng(seed) 
+    return np.random.default_rng(seed)

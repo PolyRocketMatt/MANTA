@@ -47,15 +47,15 @@ def make_slices(sizes, seed=0, sparse=True):
 
 def make_sections(sizes, seed=0):
     """Coordinates, noisy embeddings and domain posteriors of sections, without fitting a representation."""
-    rng, out = np.random.default_rng(seed), []
+    rng, sections = np.random.default_rng(seed), []
     for k, n in enumerate(sizes):
         points = tissue(rng, n)
         weights = patch_weights(points)
         distinct = weights ** 6                 # domains with narrow borders, as a fitted mixture gives them
-        out.append(SimpleNamespace(points=points, coords=points + wave(points) * (k % 2),
-                                   embedding=weights + rng.normal(0, 0.02, weights.shape),
-                                   posterior=distinct / distinct.sum(1, keepdims=True)))
-    return out
+        sections.append(SimpleNamespace(points=points, coords=points + wave(points) * (k % 2),
+                                        embedding=weights + rng.normal(0, 0.02, weights.shape),
+                                        posterior=distinct / distinct.sum(1, keepdims=True)))
+    return sections
 
 
 @pytest.fixture(scope="session")

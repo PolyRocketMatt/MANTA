@@ -24,39 +24,42 @@ class NumpyBackend(Backend):
     def stack(self, arrays, axis: int = 0):
         return np.stack(arrays, axis)
 
-    def spmm(self, A, x):
-        return A @ x
+    def spmm(self, matrix, x):
+        return matrix @ x
 
-    def spmm_T(self, A, x):
-        return A.T @ x
+    def spmm_T(self, matrix, x):
+        return matrix.T @ x
 
     def splat(self, mesh, points, values):
         return mesh.splat(points, values)
 
-    def blur(self, mesh, img, sigma: float):
-        return mesh.blur(img, sigma)
+    def blur(self, mesh, image, sigma: float):
+        return mesh.blur(image, sigma)
 
-    def sample(self, mesh, img, points):
-        return mesh.sample(img, points)
+    def sample(self, mesh, image, points):
+        return mesh.sample(image, points)
 
-    def gradient(self, img, h: float, axis: int):
-        return np.gradient(img, h, axis=axis)
+    def gradient(self, image, pixel_size: float, axis: int):
+        return np.gradient(image, pixel_size, axis=axis)
 
-    def estep_knn(self, phi, omega, R, S, pi, Y, sigma, w, nu, area, k, return_pairs=False):
+    def estep_knn(self, warped_source, source_weights, source_posteriors, target_posteriors, domain_frequencies,
+                  target_coords, sigma, outlier_weight, label_noise, target_area, n_neighbours, return_pairs=False):
         from ..registration._estep import _estep_knn
-        return _estep_knn(phi, omega, R, S, pi, Y, sigma, w, nu, area, k, return_pairs=return_pairs)
+        return _estep_knn(warped_source, source_weights, source_posteriors, target_posteriors, domain_frequencies,
+                          target_coords, sigma, outlier_weight, label_noise, target_area, n_neighbours,
+                          return_pairs=return_pairs)
 
-    def cholesky(self, A):
-        return cho_factor(A, lower=True)
+    def cholesky(self, matrix):
+        return cho_factor(matrix, lower=True)
 
-    def cho_solve(self, factor, B) -> np.ndarray:
-        return cho_solve(factor, B)
+    def cho_solve(self, factor, right_hand_side) -> np.ndarray:
+        return cho_solve(factor, right_hand_side)
 
     def cho_inverse(self, factor) -> np.ndarray:
         return cho_solve(factor, np.eye(factor[0].shape[0]))
 
-    def eigh(self, A):
-        return eigh(A)
+    def eigh(self, matrix):
+        return eigh(matrix)
 
-    def inv(self, A) -> np.ndarray:
-        return np.linalg.inv(A)
+    def inv(self, matrix) -> np.ndarray:
+        return np.linalg.inv(matrix)

@@ -35,9 +35,10 @@ def test_rigid_recovers_a_known_transform_with_default_settings(moved):
     result = manta.align_rigid(*arguments, verbose=False)
     extent = max(np.ptp(arguments[0], 0).max(), np.ptp(arguments[1], 0).max())
     np.testing.assert_allclose([h["scale"] for h in result.history], [extent / 4, extent / 8, extent / 16])
-    angle = np.rad2deg(np.arctan2(result.R[1, 0], result.R[0, 0]))
+    angle = np.rad2deg(np.arctan2(result.rotation[1, 0], result.rotation[0, 0]))
     assert angle == pytest.approx(-ANGLE, abs=4)
     assert np.sqrt(((result.source_transformed - truth) ** 2).sum(1).mean()) < 0.025 * extent
+    np.testing.assert_array_equal(result.transform(), result.source_transformed)
 
 
 @pytest.mark.parametrize("unit", [1e-3, 1e4])
@@ -45,8 +46,8 @@ def test_rigid_does_not_depend_on_the_unit(moved, unit):
     source, target, *embeddings, _ = moved
     reference = manta.align_rigid(source, target, *embeddings, verbose=False)
     scaled = manta.align_rigid(source * unit, target * unit, *embeddings, verbose=False)
-    np.testing.assert_allclose(scaled.R, reference.R, atol=1e-9)
-    np.testing.assert_allclose(scaled.t / unit, reference.t, atol=1e-5)
+    np.testing.assert_allclose(scaled.rotation, reference.rotation, atol=1e-9)
+    np.testing.assert_allclose(scaled.translation / unit, reference.translation, atol=1e-5)
 
 
 def test_rigid_uses_the_ransac_threshold(moved):
@@ -54,7 +55,7 @@ def test_rigid_uses_the_ransac_threshold(moved):
     config = manta.PairwiseConfig(ransac_iter=300)
     run = lambda **changes: manta.align_rigid(*arguments, replace(config, **changes), verbose=False)
     reference = run()
-    np.testing.assert_array_equal(run(fold_threshold=0.9).R, reference.R)
+    np.testing.assert_array_equal(run(fold_threshold=0.9).rotation, reference.rotation)
     assert run(ransac_threshold=0.2).history[0]["n_inliers"] < reference.history[0]["n_inliers"]
     trace = rigid_trace(*arguments, config)
     assert [p["tolerance"] for p in trace] == [config.ransac_threshold * p["bin_size"] for p in trace]
@@ -65,7 +66,7 @@ def test_rigid_skips_passes_without_filled_bins(sections):
     a, b = sections
     result = manta.align_rigid(a.coords, b.coords, a.embedding, b.embedding, manta.PairwiseConfig(min_bin_points=10_000), verbose=False)
     assert all(h["status"].startswith("skipped") for h in result.history)
-    np.testing.assert_array_equal(result.R, np.eye(2))
+    np.testing.assert_array_equal(result.rotation, np.eye(2))
 
 
 # ---------------------------------------------------------------- image objective
@@ -84,13 +85,13 @@ def test_gradient_of_the_image_objective(sections, monkeypatch, affine, centred)
     rng = np.random.default_rng(0)
     points = np.r_[a.coords, b.coords]
     lattice = Lattice.from_bounds(points.min(0) - 100, points.max(0) + 100, 700.0)
-    theta = rng.normal(0, 20, (lattice.P, 2))
-    centre = rng.normal(0, 100, (lattice.P, 2)) if centred else None
+    coefficients = rng.normal(0, 20, (lattice.n_control, 2))
+    centre = rng.normal(0, 100, (lattice.n_control, 2)) if centred else None
     stencils, _ = lattice.bending_stencils()
-    precision = (10 * stencils.T @ stencils + 1e-2 * sp.eye(lattice.P)).tocsr()
+    precision = (10 * stencils.T @ stencils + 1e-2 * sp.eye(lattice.n_control)).tocsr()
     channels = _channels(a.posterior, b.posterior, a.posterior.mean(0))
     config = manta.PairwiseConfig(image_precondition=None, image_outer=1, pixels_per_sigma=4.0)
-    _image._image_stage(a.coords, b.coords, *channels, 250.0, lattice, theta, precision, centre, _occupied_area(a.coords),
+    _image._image_stage(a.coords, b.coords, *channels, 250.0, lattice, coefficients, precision, centre, _occupied_area(a.coords),
                         _occupied_area(b.coords), config, affine=affine, backend="numpy")
     objective, start = captured[0]
     start = start + rng.normal(0, 5, start.shape)
@@ -122,7 +123,7 @@ def test_backends_agree(sections, domain_arguments, fast_config, domains):
     arguments = (*posteriors, frequencies, memberships) if domains else (None,) * 4
     results = [manta.align_non_rigid(a.coords, b.coords, *arguments, fast_config(), backend=backend, verbose=False) for backend in ("numpy", "torch")]
     np.testing.assert_allclose(results[0].displacement(), results[1].displacement(), atol=0.1)          # um; the field is 40 um
-    np.testing.assert_allclose(results[0].disp_sd, results[1].disp_sd, rtol=1e-2)
+    np.testing.assert_allclose(results[0].cell_displacement_sd, results[1].cell_displacement_sd, rtol=1e-2)
 
 
 @pytest.mark.parametrize("domains, block, backend", [(True, 0.08, "numpy"), (True, None, "torch"), (False, 0.08, "torch"), (False, None, "numpy"), (False, 0.08, None)])
@@ -135,7 +136,7 @@ def test_automatic_deformation_scale(sections, domain_arguments, fast_config, do
     transform = (rotation(-12), -rotation(-12) @ [300, 100])
     config, stages = fast_config(auto_deformation_scale=(0.001, 0.02), auto_holdout_block=block), []
     result = manta.align_non_rigid(turned, b.coords, *arguments, config, transform=transform, backend=backend, verbose=False,
-                                   callback=lambda stage, step, lattice, theta: stages.append(stage))
+                                   callback=lambda stage, step, lattice, coefficients: stages.append(stage))
     scores = result.selection["scores"]
     assert set(scores) == {0.001, 0.02} and np.isfinite(list(scores.values())).all()
     assert result.selection["chosen"] == max(scores, key=scores.get)

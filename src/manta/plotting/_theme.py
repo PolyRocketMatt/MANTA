@@ -96,6 +96,20 @@ def set_theme(theme: Theme | None = None, **changes) -> Theme:
     """
     Replace the active theme, or change single values of it.
 
+    Parameters
+    ----------
+    theme : Theme, optional
+        New theme (default: the active one).
+    **changes
+        Fields of :class:`Theme` with their new values.
+
+    Returns
+    -------
+    Theme
+        The active theme.
+
+    Examples
+    --------
     >>> set_theme(font_family=("Inter",), source="#D9805F")
     >>> set_theme(Theme())                                      # back to the defaults
     """
@@ -142,7 +156,7 @@ def _family_colors(sizes: tuple[int, ...]) -> tuple[tuple[str, ...], ...]:
     return tuple(out)
 
 
-def domain_colors(n: int, model=None, level: int | None = None) -> list[str]:
+def domain_colors(n: int, domain_model=None, level: int | None = None) -> list[str]:
     """
     One colour per domain.
 
@@ -153,12 +167,18 @@ def domain_colors(n: int, model=None, level: int | None = None) -> list[str]:
     Parameters
     ----------
     n : int
-        Number of domains (ignored if ``model`` is given).
-    model : DomainModel, optional
+        Number of domains (not used if ``domain_model`` is given).
+    domain_model : DomainModel, optional
+        Fitted domains.
     level : int, optional
-        Hierarchy level of ``model`` (default: the finest).
+        Hierarchy level of ``domain_model``, given as its number of domains (default: the finest).
+
+    Returns
+    -------
+    list of str
+        Hexadecimal colours in the order of the domains.
     """
-    if model is None:
+    if domain_model is None:
         n = max(int(n), 1)
         n_families = min(n, 4) if n <= 16 else min(int(np.ceil(n / 4)), len(_FAMILIES))
         sizes = tuple(int(x) for x in np.bincount(np.arange(n) % n_families, minlength=n_families))
@@ -167,20 +187,32 @@ def domain_colors(n: int, model=None, level: int | None = None) -> list[str]:
 
     from scipy.cluster.hierarchy import leaves_list
 
-    coarse = model.membership(model.levels[0]).argmax(1)
-    order = leaves_list(model.linkage_)
+    coarse = domain_model.membership(domain_model.levels[0]).argmax(1)
+    order = leaves_list(domain_model.linkage_)
     groups = list(dict.fromkeys(coarse[order]))                                     # families in the order of the tree
     members = [[k for k in order if coarse[k] == g] for g in groups]
     families = _family_colors(tuple(len(m) for m in members))
     fine = {k: families[g][i] for g, m in enumerate(members) for i, k in enumerate(m)}
-    membership = model.membership(level)
-    if membership.shape[1] == model.K and np.array_equal(membership, np.eye(model.K)):
-        return [fine[k] for k in range(model.K)]
-    weights = model.pi_[:, None] * membership                                       # a coarse domain: mean of its parts
-    return [to_hex(np.average([to_rgb(fine[k]) for k in range(model.K)], axis=0, weights=weights[:, c]))
+    membership = domain_model.membership(level)
+    if membership.shape[1] == domain_model.n_domains and np.array_equal(membership, np.eye(domain_model.n_domains)):
+        return [fine[k] for k in range(domain_model.n_domains)]
+    weights = domain_model.frequencies_[:, None] * membership                       # a coarse domain: mean of its parts
+    return [to_hex(np.average([to_rgb(fine[k]) for k in range(domain_model.n_domains)], axis=0, weights=weights[:, c]))
             for c in range(membership.shape[1])]
 
 
-def domain_palette(n: int, model=None, level: int | None = None) -> ListedColormap:
-    """The colours of :func:`domain_colors` as a Matplotlib colour map."""
-    return ListedColormap(domain_colors(n, model, level), name=f"manta_domains_{n}")
+def domain_palette(n: int, domain_model=None, level: int | None = None) -> ListedColormap:
+    """
+    The colours of :func:`domain_colors` as a Matplotlib colour map.
+
+    Parameters
+    ----------
+    n, domain_model, level : see :func:`domain_colors`
+        Number of domains, and optionally the fitted domains and a hierarchy level.
+
+    Returns
+    -------
+    matplotlib.colors.ListedColormap
+        Colour map with one entry per domain.
+    """
+    return ListedColormap(domain_colors(n, domain_model, level), name=f"manta_domains_{n}")
