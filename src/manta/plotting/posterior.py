@@ -91,6 +91,13 @@ def _prior_draw(stencils, rng) -> np.ndarray:
     return np.linalg.pinv((stencils.T @ stencils).toarray(), rcond=1e-9, hermitian=True) @ noise
 
 
+def without_affine(lattice, theta, coords) -> np.ndarray:
+    """Coefficients of a field minus the affine map that fits it best on the cells (cubic B-splines contain affine maps exactly)."""
+    design = np.c_[coords, np.ones(len(coords))]
+    affine = np.linalg.lstsq(design, lattice.displacement(coords, theta), rcond=None)[0]
+    return theta - np.c_[lattice.nodes, np.ones(lattice.P)] @ affine
+
+
 @plot_function
 def plot_prior_samples(lattice, coords, scales: Sequence[float] = (0.003, 0.01, 0.03), extent: float | None = None, seed: int = 0) -> list[Panel]:
     """
@@ -102,7 +109,7 @@ def plot_prior_samples(lattice, coords, scales: Sequence[float] = (0.003, 0.01, 
     coords = np.asarray(coords, float)
     extent = extent or float((coords.max(0) - coords.min(0)).max())
     stencils, _ = lattice.bending_stencils()
-    unit = _prior_draw(stencils, np.random.default_rng(seed))
+    unit = without_affine(lattice, _prior_draw(stencils, np.random.default_rng(seed)), coords)
     panels = []
     for i, s in enumerate(scales):
         theta = unit / np.sqrt(_alpha_from_scale(lattice.P, extent, s))

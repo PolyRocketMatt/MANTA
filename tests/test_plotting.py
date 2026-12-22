@@ -348,3 +348,12 @@ def test_prior_draws_have_the_covariance_of_the_prior():
     draws = np.concatenate([_prior_draw(stencils, rng) for _ in range(20000)], axis=1)
     expected = np.linalg.pinv((stencils.T @ stencils).toarray(), rcond=1e-9, hermitian=True)
     assert np.abs(draws @ draws.T / draws.shape[1] - expected).max() < 0.04 * np.abs(expected).max()
+
+
+def test_affine_part_is_removed_on_the_tissue(pair):
+    from manta.plotting.posterior import without_affine
+    lattice, coords = pair["result"].lattice, pair["result"].source_coords
+    affine = lattice.nodes @ np.array([[0.02, -0.01], [0.03, 0.01]]) + [40.0, -25.0]
+    np.testing.assert_allclose(without_affine(lattice, affine, coords), 0.0, atol=1e-8)
+    rest = lattice.displacement(coords, without_affine(lattice, pair["result"].theta, coords))
+    np.testing.assert_allclose(np.c_[coords, np.ones(len(coords))].T @ rest / len(coords), 0.0, atol=1e-6)
