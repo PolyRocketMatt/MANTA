@@ -250,8 +250,8 @@ def plot_stack_traces(history: Sequence[Mapping]) -> list[Panel]:
     x, theme = np.array([h["iter"] + 1 for h in history]), get_theme()
     values = lambda key: np.array([h[key] for h in history], float)
     axis = lambda: Axis("iteration", ticks=x, limits=(x[0] - 0.3, x[-1] + 0.3))
-    return [Panel([Line(x, values("beta"), marker="o")], x=axis(), y=Axis("artefact precision β", log=True)),
-            Panel([Line(x, values("eta_mean"), marker="o")], x=axis(), y=Axis("mean anatomy precision η", log=True)),
+    return [Panel([Line(x, values("beta"), marker="o")], x=axis(), y=Axis("artefact β", log=True)),
+            Panel([Line(x, values("eta_mean"), marker="o")], x=axis(), y=Axis("anatomy η (mean)", log=True)),
             Panel([Line(x, values("tau_mean"), marker="o", label="mean"), Line(x, values("tau_min"), marker="s", color=theme.accent, label="smallest")], x=axis(),
                   y=Axis("pair weight τ", limits=(0, 1.35)), legend="upper right")]
 
@@ -274,7 +274,7 @@ def plot_anatomy_precision(lattice, eta, coords=None, title: str | None = None) 
         panel.marks[0].values = np.where(outside, np.nan, values)
         low, high = np.asarray(coords).min(0), np.asarray(coords).max(0)
         pad = 0.06 * (high - low)
-        panel.x.limits, panel.y.limits = (low[0] - pad[0], high[0] + pad[0]), (low[1] - pad[1], high[1] + pad[1])
+        panel.x.limits, panel.y.limits = (low[0] - pad[0], high[0] + pad[0]), (low[1] - 2.8 * pad[1], high[1] + pad[1])
     return panel
 
 

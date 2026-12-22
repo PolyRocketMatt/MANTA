@@ -73,7 +73,8 @@ def nice_ticks(low: float, high: float, n: int = 5, log: bool = False) -> np.nda
             return 10.0 ** decades[::max(1, int(np.ceil(len(decades) / max(n, 1))))]
         candidates = np.array([m * 10.0 ** e for e in range(int(np.floor(np.log10(low))), int(np.ceil(np.log10(high))) + 1)
                                for m in (1, 2, 5)])
-        return candidates[(candidates >= low * (1 - 1e-9)) & (candidates <= high * (1 + 1e-9))]
+        candidates = candidates[(candidates >= low * (1 - 1e-9)) & (candidates <= high * (1 + 1e-9))]
+        return candidates if len(candidates) >= 2 else nice_ticks(low, high, n)      # less than one octave: linear steps
     if not high > low:
         return np.array([low])
     ticks = MaxNLocator(nbins=max(n, 1), steps=[1, 2, 2.5, 5, 10]).tick_values(low, high)

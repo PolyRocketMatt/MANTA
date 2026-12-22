@@ -151,7 +151,9 @@ class MatplotlibRenderer(Renderer):
                 ax.fill_between(np.asarray(mark.x, float), np.asarray(mark.low, float), np.asarray(mark.high, float), color=mark.color,
                                 alpha=mark.alpha, lw=0, zorder=z)
             elif isinstance(mark, Raster):
-                ax.imshow(np.ma.masked_invalid(np.asarray(mark.values, float)), origin="lower", extent=mark.extent, cmap=mark.scale.cmap,
+                # opaque white instead of transparency: PDF viewers outline the edge of a transparency mask
+                colors = plt.get_cmap(mark.scale.cmap).with_extremes(bad="white")
+                ax.imshow(np.ma.masked_invalid(np.asarray(mark.values, float)), origin="lower", extent=mark.extent, cmap=colors,
                           norm=_norm(mark.scale), interpolation="nearest", aspect="auto", zorder=z)
             elif isinstance(mark, RGB):
                 ax.imshow(np.clip(np.asarray(mark.colors, float), 0, 1), origin="lower", extent=mark.extent, interpolation="nearest",
@@ -225,7 +227,8 @@ class MatplotlibRenderer(Renderer):
                 continue
             handle.set_ticks(list(ticks), [to_mathtext(label) for label in labels])
             handle.set_tick_params(pad=GAP / MM_PER_POINT * scale)
-        plt.setp(ax.get_yticklabels(), va="center")
+        for label in ax.get_yticklabels():
+            label.set_va("center_baseline" if "$" in label.get_text() else "center")
         if not panel.x.visible:
             ax.spines["bottom"].set_visible(False)
         if not panel.y.visible:

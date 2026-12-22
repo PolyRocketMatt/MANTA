@@ -245,6 +245,11 @@ class Panel:
     view: tuple[float, float] = (18.0, -62.0)           # elevation and azimuth of a 3D panel
     box: tuple[float, float, float] | None = None       # relative side lengths of a 3D panel
 
+    def add(self, *marks) -> "Panel":
+        """Append marks (drawn on top of the existing ones) and return the panel."""
+        self.marks.extend(marks)
+        return self
+
     def scales(self) -> list[ColorScale]:
         """Colour scales of the marks, without repetition."""
         found = []

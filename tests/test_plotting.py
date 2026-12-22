@@ -324,3 +324,17 @@ def test_dense_panels_use_one_drawing_layer():
     panel = mp.Panel([Points(points[:, 0], points[:, 1], dense=True), Line([0, 1], [0, 1])])
     fig, _ = mp.Figure(panel).render("plotly")
     assert {t.type for t in fig.data} == {"scattergl"}
+
+
+def test_marks_can_be_added_to_a_panel(pair):
+    from manta.plotting._marks import Line
+    panel = mp.plot_overlay.panel(pair["mapped"], pair["target"])
+    assert panel.add(Line([0, 1], [0, 1])) is panel
+    assert len(mp.Figure(panel).render("matplotlib")[1][0].lines) == 2                  # the added line and the scale bar
+
+
+@pytest.mark.parametrize("low, high", [(33.0, 41.0), (0.9, 1.3), (3.0, 700.0), (1e-3, 20.0)])
+def test_log_axes_always_have_ticks(low, high):
+    from manta.plotting._text import nice_ticks
+    ticks = nice_ticks(low, high, 5, log=True)
+    assert len(ticks) >= 2 and low <= ticks.min() and ticks.max() <= high
