@@ -71,8 +71,8 @@ def plot_explained_variance(model) -> list[Panel]:
     share = 100 * np.asarray(model.pca_scale) ** 2 / model.pca_components.shape[1]
     number = np.arange(1, len(share) + 1)
     axis = lambda: Axis("principal component", limits=(0, len(share) + 1))
-    return [Panel([Bars(number, share, theme.primary, hover={"component": number, "share (%)": share})], x=axis(), y=Axis("variance explained (%)")),
-            Panel([Line(number, np.cumsum(share), marker="o", marker_size=2.4)], x=axis(), y=Axis("cumulative (%)", limits=(0, 1.08 * share.sum())))]
+    return [Panel([Bars(number, share, theme.primary, hover={"component": number, "share (%)": share})], x=axis(), y=Axis("variance explained (%)"), aspect=0.5),
+            Panel([Line(number, np.cumsum(share), marker="o", marker_size=2.4)], x=axis(), y=Axis("cumulative (%)", limits=(0, 1.08 * share.sum())), aspect=0.5)]
 
 
 @plot_function

@@ -137,7 +137,7 @@ def _family_colors(sizes: tuple[int, ...]) -> tuple[tuple[str, ...], ...]:
             steps = np.array([0.5])
         else:
             steps = np.linspace(0, 1, size)
-        colours = [_oklch_to_hex(0.36 + 0.50 * t, chroma * (1.05 - 0.35 * abs(2 * t - 1)), hue + 34.0 * (t - 0.5)) for t in steps]
+        colours = [_oklch_to_hex(0.36 + 0.45 * t, chroma * (1.10 - 0.25 * abs(2 * t - 1)), hue + 40.0 * (t - 0.5)) for t in steps]
         out.append(tuple(colours))
     return tuple(out)
 

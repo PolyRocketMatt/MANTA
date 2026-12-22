@@ -41,7 +41,7 @@ def plot_domains(coords, labels, n_domains: int | None = None, title: str | None
     names = list(names) if names is not None else [f"domain {k + 1}" for k in range(count)]
     index = subsample(len(coords), max_points)
     panel = Panel(kind="map", title=title or "", legend="figure" if legend else None)
-    panel.marks.append(cell_points(coords, index, s, color=colors[labels[index]], hover={"cell": index, "domain": np.array(names)[labels[index]]}))
+    panel.marks.append(cell_points(coords, index, s, sampled=len(index) < len(coords), color=colors[labels[index]], hover={"cell": index, "domain": np.array(names)[labels[index]]}))
     if legend:
         panel.marks += [Points([], [], color=colors[k], marker="s", size=3.5, label=names[k]) for k in range(count)]
     return panel
@@ -88,20 +88,20 @@ def plot_domain_tree(domain_model) -> Panel:
         y += [*b, np.nan]
     top = max(domain_model.linkage_[:, 2])
     panel = Panel([Line(x, y, color=theme.context, width=0.8)], aspect=0.45, legend=None,
-                  x=Axis("domain", ticks=np.arange(K), ticktext=[str(k + 1) for k in leaves], limits=(-0.7, K + 0.9)),
+                  x=Axis("domain", ticks=np.arange(K), ticktext=[str(k + 1) for k in leaves], limits=(-0.7, K + 1.7)),
                   y=Axis("merge distance", limits=(-0.07 * top, 1.05 * top)))
     if not domain_model.balanced:
         heights = np.sort(domain_model.linkage_[:, 2])
         for level in domain_model.levels[:-1]:
             cut = (heights[K - level - 1] + heights[K - level]) / 2
-            panel.marks += [Rule(cut, color=theme.accent), _text_right(K - 0.4, cut, f"{level}")]
+            panel.marks += [Rule(cut, color=theme.accent), _text_right(K + 1.6, cut, f"{level} domains")]
     panel.marks.append(Points(np.arange(K), np.zeros(K), color=[colors[k] for k in leaves], marker="s", size=5.0, hover={"domain": np.array(leaves) + 1}))
     return panel
 
 
 def _text_right(x, y, text):
     from ._marks import Text
-    return Text(x, y, text, color=get_theme().accent, ha="left", va="bottom")
+    return Text(x, y, text, color=get_theme().accent, ha="right", va="bottom")
 
 
 @plot_function
@@ -173,5 +173,5 @@ def plot_potts_effect(domain_model, section: int, coords) -> Panel:
     moved = cell_points(coords, changed, color=theme.accent, label=f"changed ({100 * len(changed) / len(coords):.1f} %)",
                         hover={"cell": changed, "before": before[changed] + 1, "after": domain_model.labels(section)[changed] + 1})
     background = cell_points(coords, color=theme.faint, label="unchanged")
-    moved.diameter = 1.6 * background.diameter
+    moved.diameter = 2.0 * background.diameter
     return Panel([background, moved], kind="map", legend="figure")

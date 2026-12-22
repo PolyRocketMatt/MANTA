@@ -8,7 +8,7 @@ import numpy as np
 from ..core.graph import median_spacing
 from ..core.mesh import Mesh
 from ..registration._common import _occupied_area
-from ._cells import box_outline, cell_points, common_limits, in_box, subsample, value_map
+from ._cells import box_outline, cell_diameter, cell_points, common_limits, in_box, subsample, value_map
 from ._figure import plot_function
 from ._marks import RGB, ColorScale, Line, MixedPoints, Panel
 from ._theme import get_theme
@@ -39,9 +39,9 @@ def plot_overlay(source, target, title: str | None = None, s: float | None = Non
     """
     theme = get_theme()
     layers = []
-    for coords, color, label, offset in ((target, theme.target, target_label, 1), (source, theme.source, source_label, 0)):
+    for coords, color, label, offset in ((source, theme.source, source_label, 0), (target, theme.target, target_label, 1)):
         index = subsample(len(coords), max_points, seed + offset)
-        layers.append(cell_points(coords, index, s, fill=0.95, color=color, alpha=alpha, label=label, hover={"cell": index}))
+        layers.append(cell_points(coords, index, s, fill=0.8, sampled=len(index) < len(coords), color=color, alpha=alpha, label=label, hover={"cell": index}))
     return Panel([MixedPoints(layers, seed)], kind="map", title=title or "", legend="figure" if legend else None)
 
 
@@ -100,10 +100,10 @@ def plot_alignment_steps(steps: Mapping[str, np.ndarray], target, region=None, k
         chosen = np.ones(len(coords), bool) if keep_source is None else np.asarray(keep_source, bool)
         a, b = coords[chosen & in_box(coords, region)], target[keep_target & in_box(target, region)]
         theme = get_theme()
-        spacing = median_spacing(target) if len(target) > 2 else 1.0
-        layers = [cell_points(p, color=c, label=l) for p, c, l in ((b, theme.target, "target"), (a, theme.source, "source"))]
+        size = 0.8 * cell_diameter(target)
+        layers = [cell_points(p, color=c, label=l) for p, c, l in ((a, theme.source, "source"), (b, theme.target, "target"))]
         for layer in layers:
-            layer.diameter, layer.dense = 1.3 * spacing, len(layer.x) > 5000
+            layer.diameter, layer.dense = size, len(layer.x) > 5000
         zoom = Panel([MixedPoints(layers), box_outline(region)], kind="map", legend="figure", scalebar=None if i == 0 else 0)
         x0, x1, y0, y1 = region
         edge = 0.01 * (x1 - x0)

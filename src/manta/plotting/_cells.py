@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..core.graph import median_spacing
+from ..registration._common import _occupied_area
 from ._marks import Axis, ColorScale, Panel, Points
 from ._theme import get_theme
 
@@ -15,18 +15,25 @@ def subsample(n: int, max_points: int | None, seed: int = 0) -> np.ndarray:
     return np.sort(np.random.default_rng(seed).choice(n, max_points, replace=False))
 
 
-def cell_points(coords, index=None, s: float | None = None, fill: float = 1.15, **style) -> Points:
-    """
-    Cells as points whose diameter follows the cell spacing, so that they cover the tissue at any size of the panel.
+def cell_diameter(coords) -> float:
+    """Side of the square that one cell occupies on average, in data units."""
+    coords = np.asarray(coords, float)
+    return float(np.sqrt(_occupied_area(coords) / len(coords))) if len(coords) > 2 else 1.0
 
-    ``index`` selects cells; the markers grow if only a part is shown. ``s`` is a fixed marker area in points^2.
+
+def cell_points(coords, index=None, s: float | None = None, fill: float = 1.0, sampled: bool = False, **style) -> Points:
+    """
+    Cells as points whose diameter follows the cell density, so that they cover the tissue at any size of the panel.
+
+    ``index`` selects cells. With ``sampled``, they stand for all cells and grow to cover the same area. ``s`` is a
+    fixed marker area in points^2.
     """
     coords = np.asarray(coords, float)
     index = np.arange(len(coords)) if index is None else np.asarray(index)
     shown = coords[index]
     size = dict(size=float(np.sqrt(s))) if s else {}
-    if not s and len(coords) > 2:
-        size = dict(diameter=fill * median_spacing(coords) * float(np.sqrt(len(coords) / max(len(shown), 1))))
+    if not s:
+        size = dict(diameter=fill * cell_diameter(coords) * (float(np.sqrt(len(coords) / max(len(shown), 1))) if sampled else 1.0))
     return Points(shown[:, 0], shown[:, 1], dense=len(shown) > 1500, **size, **style)
 
 
@@ -41,8 +48,9 @@ def value_map(coords, values, scale: ColorScale, title: str = "", max_points: in
         panel.marks.append(cell_points(background, color=get_theme().faint))
     if missing.any():
         panel.marks.append(cell_points(coords, index[missing], s, color=get_theme().faint, label="no value"))
+    sampled = len(index) < len(coords)
     index = index[~missing]
-    panel.marks.append(cell_points(coords, index, s, values=values[index], scale=scale, alpha=alpha,
+    panel.marks.append(cell_points(coords, index, s, sampled=sampled, values=values[index], scale=scale, alpha=alpha,
                                    hover={"cell": index, scale.label or "value": values[index]}))
     return panel
 

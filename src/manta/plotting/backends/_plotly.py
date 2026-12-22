@@ -75,6 +75,7 @@ class _Drawing:
         self.shapes: list = []
         self.annotations: list = []
         self.shown: set = set()                              # (legend, label) pairs that already have a key
+        self.webgl = False                                   # the current panel holds WebGL traces
 
     # ------------------------------------------------------------ helpers
     def fx(self, mm: float) -> float:
@@ -193,7 +194,8 @@ class _Drawing:
         x, y = cell.outer_left, cell.rect[1] + cell.rect[3] + 0.6
         base = dict(xref="paper", yref="paper", showarrow=False, borderpad=0, xanchor="left", yanchor="bottom", align="left")
         if cell.letter:
-            self.annotations.append(dict(base, x=self.fx(x), y=self.fy(y), text=f"<b>{cell.letter}</b>", font=self.font(theme.letter_size)))
+            lift = cell.title.count("\n") * 1.3 * theme.text_size * 25.4 / 72
+            self.annotations.append(dict(base, x=self.fx(x), y=self.fy(y + lift), text=f"<b>{cell.letter}</b>", font=self.font(theme.letter_size)))
         if cell.title:
             offset = text_size(cell.letter, theme.letter_size, bold=True)[0] + 1.2 if cell.letter else 0.0
             self.annotations.append(dict(base, x=self.fx(x + offset), y=self.fy(y), text=_html(cell.title), font=self.font(theme.text_size)))
@@ -262,7 +264,7 @@ class _Drawing:
             marker["line"] = dict(width=mark.edge_width * self.pt, color=mark.edge)
         if not base and mark.label:
             base = _html(mark.label)
-        trace = go.Scattergl if mark.dense or n > 3000 else go.Scatter
+        trace = go.Scattergl if self.webgl else go.Scatter
         self.fig.add_trace(trace(x=_small(mark.x)[subset], y=_small(mark.y)[subset], mode="markers", marker=marker, xaxis=f"x{number}",
                                  yaxis=f"y{number}", **self.hover(hover, base), **self.key(mark.label, legend)))
 
@@ -270,6 +272,10 @@ class _Drawing:
         theme, add = self.theme, self.fig.add_trace
         axes = dict(xaxis=f"x{number}", yaxis=f"y{number}")
         units_per_mm = abs(cell.limits[0][1] - cell.limits[0][0]) / cell.rect[2]
+        # WebGL traces always cover SVG traces, so a panel uses one of the two for all its marks to keep their order
+        parts = [p for m in cell.panel.marks for p in (m.layers if isinstance(m, MixedPoints) else [m])]
+        self.webgl = any(isinstance(p, Points) and (p.dense or len(np.atleast_1d(p.x)) > 3000) for p in parts)
+        scatter = go.Scattergl if self.webgl else go.Scatter
         for mark in list(cell.panel.marks) + list(cell.extra):
             if isinstance(mark, MixedPoints):
                 rng = np.random.default_rng(mark.seed)
@@ -287,14 +293,14 @@ class _Drawing:
                     marker = dict(marker=dict(symbol=MARKERS[mark.marker], size=(mark.marker_size or theme.marker_size) * self.pt * 1.15,
                                               color=mark.marker_fill or color, line=dict(width=0.7 * self.pt if mark.marker_fill else 0, color=color)))
                 mode = ("lines+markers" if mark.marker else "lines") if width > 0 else "markers"
-                add(go.Scatter(x=np.asarray(mark.x, float), y=np.asarray(mark.y, float), mode=mode, opacity=mark.alpha, connectgaps=False,
-                               line=dict(color=color, width=width, dash=mark.dash, shape="hvh" if mark.step else "linear"), **marker, **axes,
+                add(scatter(x=np.asarray(mark.x, float), y=np.asarray(mark.y, float), mode=mode, opacity=mark.alpha, connectgaps=False,
+                            line=dict(color=color, width=width, dash=mark.dash, shape="hvh" if mark.step else "linear"), **marker, **axes,
                                **(self.hover(mark.hover) if mark.hover or not mark.marker else
                                   dict(hovertemplate=f"{_html(mark.label or '')}<br>%{{x:.4g}}, %{{y:.4g}}<extra></extra>")),
                                **self.key(mark.label, legend)))
             elif isinstance(mark, Band):
                 x, low, high = (np.asarray(v, float) for v in (mark.x, mark.low, mark.high))
-                add(go.Scatter(x=np.r_[x, x[::-1]], y=np.r_[high, low[::-1]], mode="lines", line=dict(width=0), fill="toself",
+                add(scatter(x=np.r_[x, x[::-1]], y=np.r_[high, low[::-1]], mode="lines", line=dict(width=0), fill="toself",
                                fillcolor=_rgba(mark.color, mark.alpha), hoverinfo="skip", **axes, **self.key(mark.label, legend)))
             elif isinstance(mark, Raster):
                 values = self.scaled(mark.values, mark.scale)
@@ -310,10 +316,10 @@ class _Drawing:
             elif isinstance(mark, Arrows):
                 outline = arrow_polygons(mark, units_per_mm)
                 closed = np.concatenate([outline, np.full((len(outline), 1, 2), np.nan)], 1).reshape(-1, 2)
-                add(go.Scatter(x=closed[:, 0], y=closed[:, 1], mode="lines", line=dict(width=0), fill="toself", fillcolor=mark.color,
+                add(scatter(x=closed[:, 0], y=closed[:, 1], mode="lines", line=dict(width=0), fill="toself", fillcolor=mark.color,
                                hoverinfo="skip", **axes, **self.key(mark.label, legend)))
                 u, v = np.asarray(mark.u, float).ravel(), np.asarray(mark.v, float).ravel()
-                add(go.Scatter(x=np.asarray(mark.x, float).ravel(), y=np.asarray(mark.y, float).ravel(), mode="markers", showlegend=False,
+                add(scatter(x=np.asarray(mark.x, float).ravel(), y=np.asarray(mark.y, float).ravel(), mode="markers", showlegend=False,
                                marker=dict(size=8, color="rgba(0,0,0,0)"), **axes, **self.hover(mark.hover or {"u": u, "v": v, "length": np.hypot(u, v)})))
             elif isinstance(mark, Bars):
                 position, length = np.asarray(mark.position, float), np.asarray(mark.length, float)

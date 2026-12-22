@@ -48,7 +48,7 @@ def plot_tear_map(result, title: str = "relaxed bending") -> Panel:
 _TRACES = {
     "sigma": ("kernel width σ (µm)", False), "w": ("outlier weight <i>w</i>", False), "nu": ("label noise ν", False),
     "alpha": ("smoothness α", True), "change": ("largest step (µm)", True), "loglik": ("log-likelihood", False),
-    "gain": ("gain over outliers (nat)", False), "k": ("candidates <i>k</i>", False), "min_detJ": ("smallest det ∇φ", False),
+    "gain": ("gain (nat)", False), "k": ("candidates <i>k</i>", False), "min_detJ": ("smallest area ratio", False),
 }
 
 
@@ -150,8 +150,9 @@ def plot_correspondence(result, model, sections: tuple[int, int] = (0, 1), cells
     for i, j in enumerate(cells):
         index, share, centre = matches["index"][j], matches["responsibility"][j], target[j]
         reach = 3.4 * sigma
-        others = np.setdiff1d(np.flatnonzero((np.abs(warped - centre) < reach).all(1)), index)
+        others = np.setdiff1d(np.flatnonzero((np.abs(warped - centre) < 0.97 * reach).all(1)), index)
         order = np.argsort(share)
+        order = order[(np.abs(warped[index[order]] - centre) < 0.97 * reach).all(1)]
         panels.append(Panel([Line(centre[0] + 3 * sigma * np.cos(angle), centre[1] + 3 * sigma * np.sin(angle), color=theme.context, width=0.6, dash="dash", label="3σ"),
                              Points(warped[others, 0], warped[others, 1], color=theme.faint, size=2.2),
                              Points(warped[index[order], 0], warped[index[order], 1], values=share[order], scale=scale, size=3.6, edge="white", edge_width=0.2,

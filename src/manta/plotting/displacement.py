@@ -156,12 +156,12 @@ def plot_jacobian(result, resolution: int = 300, title: str | None = None, vrang
     """Local change of area, det(I + ∇d): below one compression, above one expansion, below zero a fold."""
     grid = displacement_grid(result, resolution=resolution)
     values = _masked(result.lattice.jacobian_det(grid["points"], result.theta).reshape(grid["mask"].shape), grid)
-    scale = ColorScale.of(values, get_theme().diverging, "det ∇φ", vmax=None if vrange is None else 1.0 + vrange, center=1.0)
-    return Panel([Raster(values, grid["extent"], scale, "det ∇φ")], kind="map", title=title or "")
+    scale = ColorScale.of(values, get_theme().diverging, "area ratio", vmax=None if vrange is None else 1.0 + vrange, center=1.0)
+    return Panel([Raster(values, grid["extent"], scale, "area ratio")], kind="map", title=title or "")
 
 
 @plot_function
-def plot_displacement_sd(result, resolution: int = 200, title: str | None = None, vmax: float | None = None) -> Panel:
+def plot_displacement_sd(result, resolution: int = 300, title: str | None = None, vmax: float | None = None) -> Panel:
     """Posterior standard deviation of the displacement (root mean square of both components)."""
     grid = displacement_grid(result, resolution=resolution)
     values = _masked(result.displacement_sd(grid["points"]).reshape(grid["mask"].shape), grid)
@@ -170,22 +170,27 @@ def plot_displacement_sd(result, resolution: int = 200, title: str | None = None
 
 
 @plot_function
-def plot_control_points(result=None, lattice=None, theta=None, coords=None, scale: float = 1.0, title: str | None = None) -> Panel:
+def plot_control_points(result=None, lattice=None, theta=None, coords=None, scale: float = 1.0, margin: float = 0.12, title: str | None = None) -> Panel:
     """
     The parameters of the field: the displacement of every control point of the B-spline lattice.
 
-    Control points far from the tissue are not constrained by cells and follow the smoothness prior.
+    Control points outside the tissue are not constrained by cells and follow the smoothness prior; those farther away
+    than ``margin`` x the extent of the tissue are left out.
     """
     theme = get_theme()
     lattice = result.lattice if lattice is None else lattice
     theta = np.asarray(result.theta if theta is None else theta, float)
     coords = result.source_coords if coords is None else coords
-    nodes, length = lattice.nodes, np.linalg.norm(theta, axis=1)
+    coords = np.asarray(coords, float)
+    reach = margin * (coords.max(0) - coords.min(0)).max()
+    near = ((lattice.nodes > coords.min(0) - reach) & (lattice.nodes < coords.max(0) + reach)).all(1)
+    nodes, theta, number = lattice.nodes[near], theta[near], np.flatnonzero(near)
+    length = np.linalg.norm(theta, axis=1)
     values = ColorScale.of(length, theme.sequential, "|<b>θ</b>| (µm)", vmin=0.0)
     return Panel([cell_points(coords, color=theme.faint),
-                  Arrows(nodes[:, 0], nodes[:, 1], scale * theta[:, 0], scale * theta[:, 1], theme.ink, width=0.45,
+                  Arrows(nodes[:, 0], nodes[:, 1], scale * theta[:, 0], scale * theta[:, 1], theme.ink, width=0.5,
                          hover={"θ_x (µm)": theta[:, 0], "θ_y (µm)": theta[:, 1]}),
-                  Points(nodes[:, 0], nodes[:, 1], values=length, scale=values, size=1.9, hover={"node": np.arange(len(nodes)), "|θ| (µm)": length})],
+                  Points(nodes[:, 0], nodes[:, 1], values=length, scale=values, size=2.4, hover={"node": number, "|θ| (µm)": length})],
                  kind="map", title=title or "")
 
 
@@ -201,8 +206,12 @@ def plot_deformed_grid(result, n_lines: int = 26, exaggeration: float = 1.0, tit
     exaggeration : float
         Factor on the displacement, to make small deformations visible.
     """
-    theme, coords = get_theme(), result.source_coords
     lattice, theta = lattice or result.lattice, result.theta if theta is None else theta
+    return Panel([grid_lines(result.source_coords, lattice, theta, n_lines, exaggeration)], kind="map", title=title or "")
+
+
+def grid_lines(coords, lattice, theta, n_lines: int = 26, exaggeration: float = 1.0) -> Line:
+    """Lines of a regular grid over the tissue, moved by a displacement field."""
     low, high = coords.min(0), coords.max(0)
     spacing = (high - low).max() / n_lines
     tree, reach = cKDTree(coords), 6 * median_spacing(coords)
@@ -216,7 +225,7 @@ def plot_deformed_grid(result, n_lines: int = 26, exaggeration: float = 1.0, tit
             moved[tree.query(line)[0] > reach] = np.nan
             paths += [moved, np.full((1, 2), np.nan)]
     path = np.concatenate(paths)
-    return Panel([Line(path[:, 0], path[:, 1], color=theme.primary, width=0.5)], kind="map", title=title or "")
+    return Line(path[:, 0], path[:, 1], color=get_theme().primary, width=0.5)
 
 
 @plot_function

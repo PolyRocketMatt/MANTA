@@ -11,7 +11,7 @@ from ..registration._common import _alpha_from_scale, _unstack_theta
 from ._figure import plot_function
 from ._marks import Axis, ColorScale, Line, Panel, Points, Raster, Rule
 from ._theme import get_theme
-from .displacement import _field_scale, displacement_grid, plot_displacement_quiver
+from .displacement import _field_scale, displacement_grid, grid_lines, plot_displacement_quiver
 
 
 __all__ = ["plot_information_spectrum", "plot_posterior_correlation", "plot_posterior_samples", "plot_prior_samples"]
@@ -30,12 +30,12 @@ def plot_information_spectrum(result) -> Panel:
     ratio = np.maximum(eigh(result.info, 0.5 * (prior + prior.T), eigvals_only=True)[::-1], 0.0)
     share = ratio / (1 + ratio)
     rank = np.arange(1, len(share) + 1)
-    return Panel([Line(rank, share, label="direction"), Rule(result.dof, axis="x", color=theme.accent, label=f"effective parameters: {result.dof:.0f} of {len(share)}")],
+    return Panel([Line(rank, share, label="one direction"), Rule(result.dof, axis="x", color=theme.accent, label=f"effective parameters: {result.dof:.0f} of {len(share)}")],
                  aspect=0.6, legend="figure", x=Axis("direction (sorted)", log=True), y=Axis("share from the data", limits=(0, 1.02)))
 
 
 @plot_function
-def plot_posterior_correlation(result, points=None, component: int = 0, resolution: int = 120) -> list[Panel]:
+def plot_posterior_correlation(result, points=None, component: int = 0, resolution: int = 300) -> list[Panel]:
     """
     Posterior correlation between the displacement at a reference point and at all other positions.
 
@@ -74,17 +74,16 @@ def plot_posterior_samples(result, n_samples: int = 3, resolution: int = 200, se
     draws = [_unstack_theta(factor @ rng.standard_normal(len(factor))) for _ in range(n_samples)]
     grids = [displacement_grid(result, resolution=resolution, lattice=result.post_lattice, theta=t) for t in draws]
     scale = _field_scale(np.concatenate([np.linalg.norm(g["disp"], axis=2)[~g["mask"]] for g in grids]), "magnitude", label="deviation (µm)")
-    panels = [plot_displacement_quiver.panel(grid=g, colorscale=scale, title=f"draw {i + 1}", scale=4.0) for i, g in enumerate(grids)]
+    panels = [plot_displacement_quiver.panel(grid=g, colorscale=scale, title=f"draw {i + 1}", scale=12.0) for i, g in enumerate(grids)]
     for panel in panels[1:]:
         panel.scalebar = 0
     return panels
 
 
 @plot_function
-def plot_prior_samples(lattice, coords, scales: Sequence[float] = (0.003, 0.01, 0.03), extent: float | None = None, resolution: int = 200,
-                       seed: int = 0) -> list[Panel]:
+def plot_prior_samples(lattice, coords, scales: Sequence[float] = (0.003, 0.01, 0.03), extent: float | None = None, seed: int = 0) -> list[Panel]:
     """
-    Random fields from the smoothness prior: what a value of ``deformation_scale`` means.
+    A regular grid displaced by a random field from the smoothness prior: what a value of ``deformation_scale`` means.
 
     The affine part, which the bending energy does not penalise, is left out. The same random numbers are used in all
     panels, so only the size of the deformation changes.
@@ -97,10 +96,9 @@ def plot_prior_samples(lattice, coords, scales: Sequence[float] = (0.003, 0.01, 
     keep = values > 1e-9 * values.max()                                               # directions with bending energy
     noise = np.random.default_rng(seed).standard_normal((int(keep.sum()), 2))
     unit = vectors[:, keep] @ (noise / np.sqrt(values[keep])[:, None])
-    grids = [displacement_grid(coords=coords, resolution=resolution, lattice=lattice, theta=unit / np.sqrt(_alpha_from_scale(lattice.P, extent, s))) for s in scales]
     panels = []
-    for i, (s, grid) in enumerate(zip(scales, grids)):
-        length = np.linalg.norm(grid["disp"], axis=2)[~grid["mask"]]
-        panels.append(plot_displacement_quiver.panel(grid=grid, title=f"<i>s</i> = {s:g}", scale=1.0, colorscale=_field_scale(length, "magnitude")))
-        panels[-1].scalebar = None if i == 0 else 0
+    for i, s in enumerate(scales):
+        theta = unit / np.sqrt(_alpha_from_scale(lattice.P, extent, s))
+        typical = float(np.median(np.linalg.norm(lattice.displacement(coords, theta), axis=1)))
+        panels.append(Panel([grid_lines(coords, lattice, theta)], kind="map", title=f"<i>s</i> = {s:g}: median {typical:.0f} µm", scalebar=None if i == 0 else 0))
     return panels

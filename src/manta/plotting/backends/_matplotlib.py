@@ -258,7 +258,8 @@ class MatplotlibRenderer(Renderer):
         theme = get_theme()
         x, y = cell.outer_left, cell.rect[1] + cell.rect[3] + 0.9
         if cell.letter:
-            fig.text(x / layout.width, y / layout.height, cell.letter, fontsize=theme.letter_size * scale, fontweight="bold", va="bottom", ha="left")
+            lift = cell.title.count("\n") * 1.2 * theme.text_size * MM_PER_POINT
+            fig.text(x / layout.width, (y + lift) / layout.height, cell.letter, fontsize=theme.letter_size * scale, fontweight="bold", va="bottom", ha="left")
         if cell.title:
             from .._text import text_size
             offset = text_size(cell.letter, theme.letter_size, bold=True)[0] + 1.2 if cell.letter else 0.0
