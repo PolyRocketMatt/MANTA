@@ -1,9 +1,15 @@
-.pytest_cache/
-.vscode/
+# Python
+__pycache__/
+*.egg-info/
+build/
+dist/
 .venv/
+.pytest_cache/
+.ruff_cache/
+
+# Editors and tools
+.vscode/
 .ipynb_checkpoints/
 
-__pycache__/
-
-manta.egg-info/
-notebooks/figures/
+# Notebooks are kept locally
+notebooks/

@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: "There is no paper on MANTA yet. If you use it, please cite the software as below."
+type: software
+title: "MANTA: Multi-scale Alignment for N-dimensional Transcriptome Assembly"
+authors:
+  - family-names: Kovacic
+    given-names: Matthias
+version: 2.1.0
+license: GPL-3.0-only
+repository-code: "https://github.com/PolyRocketMatt/MANTA"
+keywords:
+  - spatial transcriptomics
+  - image registration
+  - 3D reconstruction
+  - probabilistic models
