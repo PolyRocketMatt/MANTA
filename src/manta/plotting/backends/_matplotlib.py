@@ -18,7 +18,7 @@ from mpl_toolkits.axes_grid1 import make_axes_locatable
 from .._layout import (GAP, KEY_GAP, KEY_WIDTH, ENTRY_GAP, Cell, Layout, LegendEntry, _colorbar_ticks, _place_legend, _scalebar,
                        _ticks, legend_entries, legend_rows, panel_limits)
 from .._marks import (RGB, Arrows, Band, Bars, ColorScale, Line, MixedPoints, Panel, Points, Points3D, Raster, Rule, Span, Text)
-from .._text import to_mathtext
+from .._text import text_size, to_mathtext
 from .._theme import get_theme
 from ._base import MM_PER_POINT, Renderer, arrow_polygons
 
@@ -262,14 +262,16 @@ class MatplotlibRenderer(Renderer):
     def _header(self, fig, cell: Cell, layout: Layout, scale: float) -> None:
         """Bold letter and title above a panel, and the label of its row."""
         theme = get_theme()
-        x, y = cell.outer_left, cell.rect[1] + cell.rect[3] + 0.9
+        x, y = cell.outer_left, cell.rect[1] + cell.rect[3] + 1.5                       # baseline of the last title line
+        lines = cell.title.split("\n") if cell.title else [""]
+        step = 1.4 * theme.text_size * MM_PER_POINT
         if cell.letter:
-            lift = cell.title.count("\n") * 1.4 * theme.text_size * MM_PER_POINT
-            fig.text(x / layout.width, (y + lift) / layout.height, cell.letter, fontsize=theme.letter_size * scale, fontweight="bold", va="bottom", ha="left")
-        if cell.title:
-            from .._text import text_size
-            offset = text_size(cell.letter, theme.letter_size, bold=True)[0] + 1.2 if cell.letter else 0.0
-            fig.text((x + offset) / layout.width, (y + 0.1) / layout.height, to_mathtext(cell.title), va="bottom", ha="left", linespacing=1.15)
+            fig.text(x / layout.width, (y + (len(lines) - 1) * step) / layout.height, cell.letter, fontsize=theme.letter_size * scale, fontweight="bold",
+                     va="baseline", ha="left")
+        offset = text_size(cell.letter, theme.letter_size, bold=True)[0] + 1.2 if cell.letter else 0.0
+        for i, line in enumerate(reversed(lines)):
+            if line:
+                fig.text((x + offset) / layout.width, (y + i * step) / layout.height, to_mathtext(line), va="baseline", ha="left")
         if cell.panel.row_label:
             left, bottom, _, height = cell.rect
             fig.text((left - GAP) / layout.width, (bottom + height / 2) / layout.height, to_mathtext(cell.panel.row_label), rotation=90,
