@@ -12,7 +12,7 @@ def _occupied_area(points: np.ndarray, spacing: float | None = None) -> float:
     return float(len(np.unique(index[:, 0] * 1_000_003 + index[:, 1])) * pixel ** 2)
 
 
-def _alpha_from_scale(n_control: int, extent: float, scale: float) -> float:
+def _smoothness_from_scale(n_control: int, extent: float, scale: float) -> float:
     """
     Smoothness precision alpha that matches the expected deformation amplitude ``scale * extent``.
 
@@ -25,13 +25,13 @@ def _alpha_from_scale(n_control: int, extent: float, scale: float) -> float:
     return (n_control - 3) / (amplitude ** 2 * wavenumber_power4 * extent ** 2 / 2.0)
 
 
-def _stack_theta(coefficients: np.ndarray) -> np.ndarray:
+def _stack_coefficients(coefficients: np.ndarray) -> np.ndarray:
     """Coefficients (n_control, 2) as one vector (2 n_control,), all x-components first."""
     return np.concatenate([coefficients[:, 0], coefficients[:, 1]])
 
 
-def _unstack_theta(stacked: np.ndarray) -> np.ndarray:
-    """Inverse of :func:`_stack_theta`: (2 n_control,) -> (n_control, 2)."""
+def _unstack_coefficients(stacked: np.ndarray) -> np.ndarray:
+    """Inverse of :func:`_stack_coefficients`: (2 n_control,) -> (n_control, 2)."""
     n_control = len(stacked) // 2
     return np.stack([stacked[:n_control], stacked[n_control:]], 1)
 

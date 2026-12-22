@@ -48,11 +48,11 @@ def rigid_trace(source_coords, target_coords, source_embedding, target_embedding
         before = _rigid._apply_transform(source_coords, rotation, translation, scale)
         source_bins = _rigid._aggregate(before, source_embedding, bin_size, config)
         target_bins = _rigid._aggregate(target_coords, target_embedding, bin_size, config)
-        source_index, target_index, similarity = _rigid._match_voxels(source_bins["X"], target_bins["X"], config)
+        source_index, target_index, similarity = _rigid._match_bins(source_bins["embedding"], target_bins["embedding"], config)
         if len(source_index) < 3:
             continue
         matched_source, matched_target = source_bins["centroid"][source_index], target_bins["centroid"][target_index]
-        weights = np.minimum(source_bins["counts"][source_index], target_bins["counts"][target_index]) if config.weigh_voxel_count else None
+        weights = np.minimum(source_bins["counts"][source_index], target_bins["counts"][target_index]) if config.weigh_bin_count else None
         try:
             fit = _rigid._ransac(matched_source, matched_target, bin_size, config, weights)
         except RuntimeError:

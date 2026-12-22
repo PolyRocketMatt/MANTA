@@ -72,13 +72,13 @@ class Reconstruction:
     safeguard: dict | None = None
     registrations: dict | None = None
 
-    def aligned(self, k: int) -> np.ndarray:
+    def aligned(self, section: int) -> np.ndarray:
         """
-        Aligned 2D positions of the cells of section k.
+        Aligned 2D positions of the cells of a section.
 
         Parameters
         ----------
-        k : int
+        section : int
             Index of the section.
 
         Returns
@@ -86,24 +86,24 @@ class Reconstruction:
         (n_cells, 2) array
         """
         if self.final_coords is not None:
-            return self.final_coords[k]
-        return self.stack.aligned(k, self.slices[k].coords)
+            return self.final_coords[section]
+        return self.stack.aligned(section, self.slices[section].coords)
 
-    def xyz(self, k: int) -> np.ndarray:
+    def xyz(self, section: int) -> np.ndarray:
         """
-        Aligned 3D positions of the cells of section k.
+        Aligned 3D positions of the cells of a section.
 
         Parameters
         ----------
-        k : int
+        section : int
             Index of the section.
 
         Returns
         -------
         (n_cells, 3) array
         """
-        aligned = self.aligned(k)
-        return np.c_[aligned, np.full(len(aligned), self.stack.z[k])]
+        aligned = self.aligned(section)
+        return np.c_[aligned, np.full(len(aligned), self.stack.z[section])]
 
     def all_xyz(self) -> np.ndarray:
         """
@@ -115,31 +115,32 @@ class Reconstruction:
         """
         return np.concatenate([self.xyz(k) for k in range(len(self.slices))], 0)
 
-    def aligned_sd(self, k: int) -> np.ndarray:
+    def aligned_sd(self, section: int) -> np.ndarray:
         """
-        Posterior standard deviation of the aligned positions of section k.
+        Posterior standard deviation of the aligned positions of a section.
 
         Parameters
         ----------
-        k : int
+        section : int
             Index of the section.
 
         Returns
         -------
         (n_cells,) array
             Rms of the two components, in the units of the coordinates. With ``n_refine`` this is the uncertainty of
-            the last pass only.
+            the last pass only. If the safeguard selected the input, it still describes the rejected reconstruction, not
+            the positions of :meth:`aligned`.
         """
-        coords = self.stack_input_coords[k] if self.stack_input_coords is not None else self.slices[k].coords
-        return self.stack.aligned_sd(k, coords)
+        coords = self.stack_input_coords[section] if self.stack_input_coords is not None else self.slices[section].coords
+        return self.stack.aligned_sd(section, coords)
 
-    def chain_aligned(self, k: int, anchor: int | None = None) -> np.ndarray:
+    def chain_aligned(self, section: int, anchor: int | None = None) -> np.ndarray:
         """
-        Baseline: section k aligned by adding up the fields of adjacent pairs towards an anchor section.
+        Baseline: a section aligned by adding up the fields of adjacent pairs towards an anchor section.
 
         Parameters
         ----------
-        k : int
+        section : int
             Index of the section.
         anchor : int, optional
             Index of the section that stays in place (default: the middle one).
@@ -149,8 +150,8 @@ class Reconstruction:
         (n_cells, 2) array
         """
         corrections = chain_alignment(self.pairs, len(self.slices), anchor)
-        coords = self.slices[k].coords
-        return coords - self.stack.lattice.displacement(coords, corrections[k])
+        coords = self.slices[section].coords
+        return coords - self.stack.lattice.displacement(coords, corrections[section])
 
     def pair_table(self) -> list:
         """
@@ -242,8 +243,8 @@ def reconstruct(
     Parameters
     ----------
     slices : list of Slice
-        Sections ordered by z, in one rigid frame. They are centred in place: the ``coords`` of the given slices
-        change.
+        At least two sections ordered by z, in one rigid frame. They are centred in place: the ``coords`` of the given
+        slices change.
     z : (n_sections,) array, optional
         Section positions, strictly increasing (default: the ``z`` of the slices).
     skip : int

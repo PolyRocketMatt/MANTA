@@ -43,14 +43,14 @@ def _bin_sizes(source_coords: np.ndarray, target_coords: np.ndarray, config: Pai
     return [extent / 4, extent / 8, extent / 16]
 
 
-def _voxelize(
+def _bin_indices(
     coords: np.ndarray,
     bin_size: float
 ) -> tuple[np.ndarray, np.ndarray]:
     """Integer bin index of every cell and the lower corner of the bins."""
     origin = coords.min(axis=0)
-    voxel_index = np.floor((coords - origin) / bin_size).astype(np.int64)
-    return voxel_index, origin
+    bin_index = np.floor((coords - origin) / bin_size).astype(np.int64)
+    return bin_index, origin
 
 
 def _aggregate(
@@ -59,13 +59,13 @@ def _aggregate(
     bin_size: float,
     config: PairwiseConfig
 ) -> dict[str, Any]:
-    """Mean embedding (``X``), centroid and cell count of every bin with at least ``config.min_bin_points`` cells."""
-    voxel_index, origin = _voxelize(coords, bin_size)
-    keys, inverse, counts = np.unique(voxel_index, axis=0, return_inverse=True, return_counts=True)
-    n_voxels = keys.shape[0]
+    """Mean embedding, centroid and cell count of every bin with at least ``config.min_bin_points`` cells."""
+    bin_index, origin = _bin_indices(coords, bin_size)
+    keys, inverse, counts = np.unique(bin_index, axis=0, return_inverse=True, return_counts=True)
+    n_bins = keys.shape[0]
 
-    embedding_sum = np.zeros((n_voxels, embedding.shape[1]))
-    coords_sum = np.zeros((n_voxels, coords.shape[1]))
+    embedding_sum = np.zeros((n_bins, embedding.shape[1]))
+    coords_sum = np.zeros((n_bins, coords.shape[1]))
 
     np.add.at(embedding_sum, inverse, embedding)
     np.add.at(coords_sum, inverse, coords)
@@ -77,14 +77,14 @@ def _aggregate(
 
     return {
         "keys": keys[filled],
-        "X": embedding_mean[filled],
+        "embedding": embedding_mean[filled],
         "centroid": coords_mean[filled],
         "counts": counts[filled].astype(float),
         "origin": origin
     }
 
 
-def _match_voxels(
+def _match_bins(
     source_embedding: np.ndarray,
     target_embedding: np.ndarray,
     config: PairwiseConfig
@@ -272,15 +272,20 @@ def align_rigid(
         Features of the cells in a space shared by both sections, for example the concatenated components returned
         by :func:`manta.fit_joint_representation`.
     config : PairwiseConfig, optional
-        Settings; the rigid alignment uses the fields of the group "Rigid pre-alignment" and ``seed``.
+        Settings; the rigid alignment uses the fields from ``scales`` to ``weigh_bin_count``, and ``seed``.
     verbose : bool
         Show a progress bar.
 
     Returns
     -------
     RigidAlignment
-        ``source_transformed`` are the aligned source positions. Passes with too few matches or without a consistent
+        ``source_transformed`` are the aligned source positions. Passes with fewer than three matches or without a consistent
         set of matches are skipped and reported in ``history``; if all are skipped, the transform is the identity.
+
+    Raises
+    ------
+    ValueError
+        If a pass has three or more matches, but fewer than ``config.ransac_min_samples``.
 
     Notes
     -----
@@ -311,13 +316,13 @@ def align_rigid(
         target_bins = _aggregate(target_coords, target_embedding, bin_size, config)
 
         # Match bins with similar embeddings
-        source_index, target_index, similarity = _match_voxels(source_bins["X"], target_bins["X"], config)
+        source_index, target_index, similarity = _match_bins(source_bins["embedding"], target_bins["embedding"], config)
         n_matches = int(len(source_index))
 
         if n_matches < n_dims + 1:
             history.append(
                 {
-                    "scale": bin_size,
+                    "bin_size": bin_size,
                     "status": "skipped; too few matches",
                     "n_matches": n_matches
                 }
@@ -327,7 +332,7 @@ def align_rigid(
         matched_source = source_bins["centroid"][source_index]
         matched_target = target_bins["centroid"][target_index]
         match_weights = None
-        if config.weigh_voxel_count:
+        if config.weigh_bin_count:
             match_weights = np.minimum(source_bins["counts"][source_index], target_bins["counts"][target_index])
 
         try:
@@ -341,7 +346,7 @@ def align_rigid(
         except RuntimeError as error:
             history.append(
                 {
-                    "scale": bin_size,
+                    "bin_size": bin_size,
                     "status": f"failed: {error}",
                     "n_matches": n_matches
                 }
@@ -358,7 +363,7 @@ def align_rigid(
         inlier_matches = (matched_source[fit.inliers], matched_target[fit.inliers])
         history.append(
             {
-                "scale": bin_size,
+                "bin_size": bin_size,
                 "status": "ok",
                 "n_matches": n_matches,
                 "n_inliers": int(fit.inliers.sum()),

@@ -4,7 +4,6 @@ from __future__ import annotations
 import functools
 import inspect
 import string
-import warnings
 
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -220,7 +219,7 @@ def plot_function(build: Callable) -> Callable:
 
 
 def compose(panels, ncols: int = 3, panel_size: tuple[float, float] | None = None, labels: bool = True, titles: Sequence[str] | None = None,
-            backend=None, width: float | None = None, colorbars: str = "right", **grid_kw) -> tuple[Any, np.ndarray]:
+            backend=None, width: float | None = None, colorbars: str = "right") -> tuple[Any, np.ndarray]:
     """
     Build a multi-panel figure from plotting calls.
 
@@ -244,19 +243,12 @@ def compose(panels, ncols: int = 3, panel_size: tuple[float, float] | None = Non
         Width of the figure in mm (default: 89 for one column, otherwise 180).
     colorbars : {"right", "bottom"}
         Position of shared colour bars, see :class:`Figure`.
-    **grid_kw
-        ``wspace`` and ``hspace`` are accepted but have no effect.
 
     Returns
     -------
     fig, axes
         The figure and an array (rows, columns) of its axes; with Plotly the names of the axes.
     """
-    if grid_kw:
-        unknown = set(grid_kw) - {"wspace", "hspace"}
-        if unknown:
-            raise TypeError(f"compose got unexpected arguments: {sorted(unknown)}")
-        warnings.warn("wspace and hspace have no effect: the layout is computed from the labels", stacklevel=2)
     flat: list[Panel | None] = []
     callbacks: dict[int, Callable] = {}
     for entry in panels:

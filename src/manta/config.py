@@ -82,7 +82,7 @@ class DomainConfig:
         Number of principal components of the pooled features that the mixture is fitted on.
     n_diffusion : int
         Random-walk steps over which the embeddings are diffused on the spatial graph.
-    k_graph : int
+    n_neighbours : int
         Number of neighbours in the spatial graph.
     balanced : bool
         Build the hierarchy with size-aware merges, which avoid one very large coarse domain, instead of Ward linkage.
@@ -98,7 +98,7 @@ class DomainConfig:
     n_iter: int = 5
     n_features: int = 20
     n_diffusion: int = 2
-    k_graph: int = 10
+    n_neighbours: int = 10
     balanced: bool = False
     max_fit_cells: int = 50_000
 
@@ -132,7 +132,7 @@ class PairwiseConfig:
         bins from their centre.
     allow_scaling : bool
         Estimate an isotropic scale in addition to the rotation and translation.
-    weigh_voxel_count : bool
+    weigh_bin_count : bool
         Weight every match by the number of cells in the smaller of its two bins in the final fit of a pass.
     lattice_start : float
         Spacing of the initial lattice of control points, as a fraction of the extent.
@@ -255,7 +255,7 @@ class PairwiseConfig:
     ransac_iter: int = 2000
     ransac_threshold: float | None = 0.5
     allow_scaling: bool = False
-    weigh_voxel_count: bool = True
+    weigh_bin_count: bool = True
 
     # Transformation model
     lattice_start: float = 0.25
@@ -341,7 +341,8 @@ class StackConfig:
     n_samples : int
         Posterior samples drawn in every iteration; those of the last one are returned.
     artefact_scale : float
-        Expected amplitude of the sectioning artefacts, as a fraction of the extent.
+        Expected amplitude of the sectioning artefacts, as a fraction of the extent (``StackResult.artefact_scale`` is
+        in the units of the coordinates).
     ridge_scale : float or None
         Prior standard deviation of the artefact displacement of a control point, as a fraction of the extent. None
         uses ``artefact_scale``, and so does ``auto_scales``.

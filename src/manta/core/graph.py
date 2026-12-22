@@ -11,20 +11,20 @@ from ..config import DomainConfig
 
 def knn_graph(
     coords: np.ndarray,
-    k: int = DomainConfig.k_graph,
+    n_neighbours: int = DomainConfig.n_neighbours,
     edge_alpha: float = 3.0
 ) -> sp.csr_matrix:
     """
     Symmetric k-nearest-neighbour graph without long edges.
 
-    Two cells are connected if one of them is among the ``k`` nearest neighbours of the other and their distance does
+    Two cells are connected if one of them is among the ``n_neighbours`` nearest neighbours of the other and their distance does
     not exceed ``edge_alpha`` times the median nearest-neighbour distance.
 
     Parameters
     ----------
     coords : (n_cells, n_dimensions) array
         Cell positions.
-    k : int
+    n_neighbours : int
         Number of neighbours.
     edge_alpha : float
         Longest edge, in median nearest-neighbour distances.
@@ -36,16 +36,16 @@ def knn_graph(
     """
     coords = np.asarray(coords, float)
     n_cells = len(coords)
-    k = int(min(k, n_cells))
+    n_neighbours = int(min(n_neighbours, n_cells))
 
     tree = cKDTree(coords)
-    distances, neighbours = tree.query(coords, k + 1)       # the nearest one is the cell itself
+    distances, neighbours = tree.query(coords, n_neighbours + 1)       # the nearest one is the cell itself
     distances, neighbours = distances[:, 1:], neighbours[:, 1:]
 
     median_distance = np.median(distances[:, 0])
     keep = distances <= edge_alpha * max(median_distance, 1e-12)
 
-    rows = np.repeat(np.arange(n_cells), k)[keep.ravel()]
+    rows = np.repeat(np.arange(n_cells), n_neighbours)[keep.ravel()]
     columns = neighbours.ravel()[keep.ravel()]
 
     adjacency = sp.csr_matrix((np.ones(len(rows)), (rows, columns)), shape=(n_cells, n_cells))

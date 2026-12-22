@@ -4,17 +4,9 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import torch
 
 from ._base import Backend
-
-
-def _require_torch():
-    """The torch module, or an ImportError that says how to install it."""
-    try:
-        import torch
-    except ImportError as exc:  # pragma: no cover - depends on the environment
-        raise ImportError("The torch backend requires PyTorch: pip install torch") from exc
-    return torch
 
 
 class TorchBackend(Backend):
@@ -34,17 +26,11 @@ class TorchBackend(Backend):
     knn_block : int
         Number of target cells per block of the brute-force nearest-neighbour search. Larger blocks are faster and
         need more memory.
-
-    Raises
-    ------
-    ImportError
-        If PyTorch is not installed.
     """
 
     name = "torch"
 
     def __init__(self, device=None, dtype: str = "float64", deterministic: bool = True, knn_block: int = 1024):
-        torch = _require_torch()
         self.torch = torch
         if device is None:
             device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -113,10 +99,11 @@ class TorchBackend(Backend):
         cell = torch.floor(position).to(torch.int64)
         fraction = position - cell.to(self.dtype)
         corners = []
-        for di in (0, 1):
-            for dj in (0, 1):
-                index = (cell[:, 0] + di) * mesh.shape[1] + (cell[:, 1] + dj)
-                weight = (fraction[:, 0] if di else 1 - fraction[:, 0]) * (fraction[:, 1] if dj else 1 - fraction[:, 1])
+        for step_x in (0, 1):
+            for step_y in (0, 1):
+                index = (cell[:, 0] + step_x) * mesh.shape[1] + (cell[:, 1] + step_y)
+                weight = ((fraction[:, 0] if step_x else 1 - fraction[:, 0])
+                          * (fraction[:, 1] if step_y else 1 - fraction[:, 1]))
                 corners.append((index, weight))
         return corners
 

@@ -38,7 +38,7 @@ def test_defaults_are_those_of_the_config(function, config, complete):
 
 
 def test_other_defaults():
-    assert defaults(knn_graph)["k"] == DomainConfig.k_graph
+    assert defaults(knn_graph)["n_neighbours"] == DomainConfig.n_neighbours
     assert defaults(plot_convergence)["tolerance"] == PairwiseConfig.point_tolerance
     assert defaults(plot_convergence)["fold_threshold"] == PairwiseConfig.fold_threshold
     assert defaults(plot_acceptance_test)["tolerance"] == PairwiseConfig.point_gate_tolerance

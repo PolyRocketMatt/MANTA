@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 
 from ..core.bspline import Lattice
-from ._common import _stack_theta, _unstack_theta
+from ._common import _stack_coefficients, _unstack_coefficients
 
 
 @dataclass
@@ -28,7 +28,7 @@ class RigidAlignment:
     source_transformed : (n_source, 2) array
         Source positions after the alignment.
     history : list of dict
-        One entry per bin size with ``scale`` (the bin size), ``status`` and ``n_matches``. Successful passes
+        One entry per pass with ``bin_size``, ``status`` and ``n_matches``. Successful passes
         (``status == "ok"``) also have ``n_inliers``, ``inlier_ratio`` and ``mean_cosine_sim_inliers``.
     inlier_matches : tuple of two (n_inliers, 2) arrays, optional
         Matched bin centroids (source, target) accepted by RANSAC in the last successful pass. The source centroids
@@ -129,8 +129,8 @@ class NonRigidAlignment:
         They are relative to the field at the start of the stage. ``None`` without affine stage.
     image_history : list of dict
         One entry per level of the image stage with ``level`` (-2 = rotation search, -1 = affine fit), ``sigma`` and,
-        for the fits, ``n_parameters``, ``n_domains``, ``noise_variance`` and ``n_evaluations``. B-spline levels also
-        have ``pixels_per_noise_sample`` and ``mesh_shape``, the rotation search has ``rotation_scan_angle`` (degrees).
+        for the fits, ``n_parameters`` (of the fitted map: 6, or two per control point), ``n_domains``,
+        ``noise_variance`` and ``n_evaluations``. B-spline levels also have ``pixels_per_noise_sample`` and ``mesh_shape``, the rotation search has ``rotation_scan_angle`` (degrees).
     point_history : list of dict
         One entry per iteration of the point stage with ``iteration``, ``sigma``, ``outlier_weight``, ``label_noise``,
         ``smoothness``, ``max_change``, ``log_likelihood``, ``gain``, ``n_neighbours`` and ``min_jacobian``. If the
@@ -183,7 +183,7 @@ class NonRigidAlignment:
     @property
     def stacked_coefficients(self) -> np.ndarray:
         """``posterior_coefficients`` as one vector (2 n_posterior,), all x-components first."""
-        return _stack_theta(self.posterior_coefficients)
+        return _stack_coefficients(self.posterior_coefficients)
 
     def displacement(self, points=None) -> np.ndarray:
         """
@@ -312,5 +312,5 @@ class NonRigidAlignment:
         covariance_factor = np.linalg.cholesky(self.posterior_covariance + 1e-10 * np.eye(n_parameters))
         basis = self.posterior_lattice.basis(points)
         mean = self.transform(points)
-        return np.stack([mean + basis @ _unstack_theta(covariance_factor @ rng.standard_normal(n_parameters))
+        return np.stack([mean + basis @ _unstack_coefficients(covariance_factor @ rng.standard_normal(n_parameters))
                          for _ in range(n_samples)])

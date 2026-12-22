@@ -7,7 +7,7 @@ import numpy as np
 
 from scipy.linalg import eigh
 
-from ..registration._common import _alpha_from_scale, _unstack_theta
+from ..registration._common import _smoothness_from_scale, _unstack_coefficients
 from ._figure import plot_function
 from ._marks import Axis, ColorScale, Line, Panel, Points, Raster, Rule
 from ._theme import get_theme
@@ -100,7 +100,7 @@ def plot_posterior_samples(result, n_samples: int = 3, resolution: int = 200, se
     """
     rng = np.random.default_rng(seed)
     factor = np.linalg.cholesky(result.posterior_covariance + 1e-10 * np.eye(len(result.posterior_covariance)))
-    draws = [_unstack_theta(factor @ rng.standard_normal(len(factor))) for _ in range(n_samples)]
+    draws = [_unstack_coefficients(factor @ rng.standard_normal(len(factor))) for _ in range(n_samples)]
     grids = [displacement_grid(result, resolution=resolution, lattice=result.posterior_lattice, coefficients=draw) for draw in draws]
     scale = _field_scale(np.concatenate([np.linalg.norm(grid["displacement"], axis=2)[~grid["mask"]] for grid in grids]), "magnitude", label="deviation (µm)")
     panels = [plot_displacement_quiver.panel(grid=grid, scale=scale, title=f"draw {i + 1}", arrow_scale=12.0) for i, grid in enumerate(grids)]
@@ -154,6 +154,6 @@ def plot_prior_samples(lattice, coords, deformation_scales: Sequence[float] = (0
     unit_field = without_affine(lattice, _prior_draw(stencils, np.random.default_rng(seed)), coords)
     panels = []
     for i, deformation_scale in enumerate(deformation_scales):
-        coefficients = unit_field / np.sqrt(_alpha_from_scale(lattice.n_control, extent, deformation_scale))
+        coefficients = unit_field / np.sqrt(_smoothness_from_scale(lattice.n_control, extent, deformation_scale))
         panels.append(Panel([grid_lines(coords, lattice, coefficients)], kind="map", title=f"<i>s</i> = {deformation_scale:g}", scalebar=None if i == 0 else 0))
     return panels

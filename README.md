@@ -32,7 +32,7 @@ result is at every location.
 4. **Reconstruction.** The fields between neighbouring sections are combined into one stack. What differs at random from section to section
    is removed as an artefact; what changes smoothly along the stack is kept as anatomy.
 
-All steps run on the CPU with NumPy. The non-rigid step can also use PyTorch, on the CPU or a GPU.
+By default everything runs on the CPU, except the NMF: it uses PyTorch, on a GPU if there is one. The non-rigid step can also use PyTorch.
 
 ## Installation
 
@@ -115,7 +115,8 @@ paths = ["section_0.h5ad", "section_1.h5ad", "section_2.h5ad"]
 slices = [manta.Slice.from_anndata(ad.read_h5ad(path), spatial_key="spatial", z=100.0 * i, name=path) for i, path in enumerate(paths)]
 ```
 
-`X` should hold raw counts. If it is already normalised, pass `normalized_input=True`.
+`X` should hold raw counts. If it is already normalised, set `normalized_input=True`, in
+`fit_joint_representation` or, for a stack, in `reconstruct(..., representation_config=manta.RepresentationConfig(normalized_input=True))`.
 
 ### Reconstructing a stack
 
@@ -160,7 +161,9 @@ manta.set_backend("torch", device="cuda")
 ## Limitations
 
 - Sections are corrected in the plane only. Tilted or bent sections are not modelled.
-- The field is smooth, so tears and folds are not repaired.
+- The field is smooth, so tears and folds are not repaired. `PairwiseConfig(tears=True)` lets the field bend more sharply where the data
+  ask for it.
+- The rigid step needs expression that varies across the tissue. In tissue with only a few uniform regions, check the rotation it finds.
 - The reported standard deviations tend to be too small. Use them to compare locations, not as exact error bars.
 
 ## Development

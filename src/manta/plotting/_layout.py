@@ -149,22 +149,22 @@ def _fraction(values, low: float, high: float, log: bool) -> np.ndarray:
 def _occupancy(panel: Panel, limits, box) -> float:
     """How much of the marks lies in ``box`` (x0, x1, y0, y1 as fractions of the panel)."""
     (xlim, ylim), (x0, x1, y0, y1) = limits, box
-    fx = lambda v: _fraction(v, *xlim, panel.x.log)
-    fy = lambda v: _fraction(v, *ylim, panel.y.log)
+    x_fraction = lambda values: _fraction(values, *xlim, panel.x.log)
+    y_fraction = lambda values: _fraction(values, *ylim, panel.y.log)
     total = 0.0
     for mark in panel.marks:
         for part in (mark.layers if isinstance(mark, MixedPoints) else [mark]):
             if isinstance(part, (Points, Line)):
-                px, py = fx(part.x), fy(part.y)
+                px, py = x_fraction(part.x), y_fraction(part.y)
                 if isinstance(part, Line) and len(px) > 1:                           # sample the segments, not only the nodes
-                    t = np.linspace(0, 1, 24)[:, None]
-                    px, py = (px[:-1] + t * np.diff(px)).ravel(), (py[:-1] + t * np.diff(py)).ravel()
+                    steps = np.linspace(0, 1, 24)[:, None]
+                    px, py = (px[:-1] + steps * np.diff(px)).ravel(), (py[:-1] + steps * np.diff(py)).ravel()
                 total += float(np.sum((px > x0) & (px < x1) & (py > y0) & (py < y1)))
             elif isinstance(part, Band):
-                px, low, high = fx(part.x), fy(part.low), fy(part.high)
+                px, low, high = x_fraction(part.x), y_fraction(part.low), y_fraction(part.high)
                 total += float(np.sum((px > x0) & (px < x1) & (high > y0) & (low < y1)))
             elif isinstance(part, Bars):
-                along, across = (fx, fy) if part.horizontal else (fy, fx)
+                along, across = (x_fraction, y_fraction) if part.horizontal else (y_fraction, x_fraction)
                 a0, a1 = (x0, x1) if part.horizontal else (y0, y1)
                 c0, c1 = (y0, y1) if part.horizontal else (x0, x1)
                 position, base = np.asarray(part.position, float), np.broadcast_to(np.asarray(part.base, float), np.shape(part.length))
@@ -173,13 +173,13 @@ def _occupancy(panel: Panel, limits, box) -> float:
                 total += float(np.sum((ends[1] > a0) & (ends[0] < a1) & (sides[1] > c0) & (sides[0] < c1)))
             elif isinstance(part, Raster):
                 values = np.asarray(part.values, float)
-                xs = fx(np.linspace(part.extent[0], part.extent[1], values.shape[1]))
-                ys = fy(np.linspace(part.extent[2], part.extent[3], values.shape[0]))
+                xs = x_fraction(np.linspace(part.extent[0], part.extent[1], values.shape[1]))
+                ys = y_fraction(np.linspace(part.extent[2], part.extent[3], values.shape[0]))
                 total += float(np.isfinite(values[np.ix_((ys > y0) & (ys < y1), (xs > x0) & (xs < x1))]).sum())
             elif isinstance(part, RGB):
                 colors = np.asarray(part.colors, float)
-                xs = fx(np.linspace(part.extent[0], part.extent[1], colors.shape[1]))
-                ys = fy(np.linspace(part.extent[2], part.extent[3], colors.shape[0]))
+                xs = x_fraction(np.linspace(part.extent[0], part.extent[1], colors.shape[1]))
+                ys = y_fraction(np.linspace(part.extent[2], part.extent[3], colors.shape[0]))
                 total += float((colors[np.ix_((ys > y0) & (ys < y1), (xs > x0) & (xs < x1))].min(-1) < 0.97).sum())
             elif isinstance(part, Text) and part.coords == "panel":
                 total += float(x0 - 0.05 < part.x < x1 + 0.05 and y0 - 0.05 < part.y < y1 + 0.05)
@@ -255,7 +255,7 @@ def _scalebar(cell: Cell) -> None:
     per_mm = width / cell.rect[2]                                                     # data units per mm on paper
     text_width, text_height = text_size(label, theme.small_size)
     needed = (max(length / per_mm, text_width) + 2.0) / cell.rect[2], (text_height + 1.8) / cell.rect[3]
-    corner = min(("lower left", "lower right"), key=lambda c: _occupancy(panel, cell.limits, _corner_box(c, *needed)))
+    corner = min(("lower left", "lower right"), key=lambda name: _occupancy(panel, cell.limits, _corner_box(name, *needed)))
     start = x0 + 1.0 * per_mm if corner == "lower left" else x1 - 1.0 * per_mm - max(length, text_width * per_mm)
     start += max(0.0, (text_width * per_mm - length) / 2)
     y = y0 + 0.9 * per_mm
@@ -360,10 +360,10 @@ def solve(panels: list[list[Panel | None]], width: float, ratios=None, letters=N
         if not cell.panel.colorbar:
             continue
         for scale in cell.panel.scales():
-            line = (lambda o: o.row == cell.row) if colorbars == "right" else (lambda o: o.column == cell.column)
-            owners = [(o, s) for o, s in owners if not (s is scale and line(o))]
+            line = (lambda other: other.row == cell.row) if colorbars == "right" else (lambda other: other.column == cell.column)
+            owners = [(other, owned_scale) for other, owned_scale in owners if not (owned_scale is scale and line(other))]
             owners.append((cell, scale))
-    owned = {id(cell): [s for o, s in owners if o is cell] for cell in cells}
+    owned = {id(cell): [owned_scale for other, owned_scale in owners if other is cell] for cell in cells}
 
     label_height = 1.2 * theme.text_size * 25.4 / 72
     tick_height = 1.2 * theme.small_size * 25.4 / 72
@@ -384,37 +384,37 @@ def solve(panels: list[list[Panel | None]], width: float, ratios=None, letters=N
         left, right = np.zeros(n_columns), np.zeros(n_columns)
         top, bottom = np.zeros(n_rows), np.zeros(n_rows)
         for cell, limits in zip(cells, original_limits):
-            panel, w = cell.panel, float(column_width[cell.column])
-            cell.limits = _room_for_scalebar(panel, limits, w)
+            panel, panel_width = cell.panel, float(column_width[cell.column])
+            cell.limits = _room_for_scalebar(panel, limits, panel_width)
             (x0, x1), (y0, y1) = cell.limits
             if panel.kind == "map":
-                h = w * (y1 - y0) / (x1 - x0)
+                panel_height = panel_width * (y1 - y0) / (x1 - x0)
             else:
-                h = w * panel.aspect if panel.aspect else float(row_height[cell.row])
+                panel_height = panel_width * panel.aspect if panel.aspect else float(row_height[cell.row])
             need_left = need_right = need_bottom = 0.0
             if panel.kind == "xy":
-                cell.xticks, cell.rotate = _ticks(panel.x, cell.limits[0], w, True)
-                cell.yticks, _ = _ticks(panel.y, cell.limits[1], h, False)
+                cell.xticks, cell.rotate = _ticks(panel.x, cell.limits[0], panel_width, True)
+                cell.yticks, _ = _ticks(panel.y, cell.limits[1], panel_height, False)
                 if panel.y.visible:
-                    widest = max([text_size(t, theme.small_size)[0] for t in cell.yticks[1]], default=0.0)
+                    widest = max([text_size(label, theme.small_size)[0] for label in cell.yticks[1]], default=0.0)
                     lines = panel.y.label.count("\n") + 1 if panel.y.label else 0
                     need_left = tick + GAP + widest + (GAP + lines * label_height if lines else 0.0)
                 if panel.x.visible:
-                    sizes = [text_size(t, theme.small_size) for t in cell.xticks[1]]
+                    sizes = [text_size(label, theme.small_size) for label in cell.xticks[1]]
                     depth = max([(a + b) * SQRT_HALF if cell.rotate else b for a, b in sizes], default=0.0)
                     need_bottom = tick + GAP + depth + (GAP / 2 + label_height * (panel.x.label.count("\n") + 1) if panel.x.label else 0.0)
                     if sizes and not cell.rotate:                                      # half of the last label sticks out
                         last = _fraction(cell.xticks[0][-1], *cell.limits[0], panel.x.log)
-                        need_right = max(0.0, sizes[-1][0] / 2 - (1 - float(last)) * w)
+                        need_right = max(0.0, sizes[-1][0] / 2 - (1 - float(last)) * panel_width)
                     elif sizes:
                         first = _fraction(cell.xticks[0][0], *cell.limits[0], panel.x.log)
-                        need_left = max(need_left, (sizes[0][0] + sizes[0][1]) * SQRT_HALF - float(first) * w)
+                        need_left = max(need_left, (sizes[0][0] + sizes[0][1]) * SQRT_HALF - float(first) * panel_width)
             if panel.row_label:
                 need_left = max(need_left, label_height + GAP)
             for scale in owned[id(cell)]:
-                ticks, labels = _colorbar_ticks(scale, min(h, 28.0) if colorbars == "right" else w)
+                ticks, labels = _colorbar_ticks(scale, min(panel_height, 28.0) if colorbars == "right" else panel_width)
                 if colorbars == "right":
-                    widest = max([text_size(t, theme.small_size)[0] for t in labels], default=0.0)
+                    widest = max([text_size(label, theme.small_size)[0] for label in labels], default=0.0)
                     need_right += BAR_GAP + BAR_WIDTH + tick / 2 + GAP + widest + (GAP + label_height if scale.label else 0.0)
                 else:
                     need_bottom += BAR_GAP + BAR_WIDTH + tick / 2 + GAP + tick_height + (label_height if scale.label else 0.0)
@@ -425,18 +425,18 @@ def solve(panels: list[list[Panel | None]], width: float, ratios=None, letters=N
             raise ValueError(f"{n_columns} columns do not fit into {width:.0f} mm; use fewer columns or a wider figure")
 
         # row heights: maps and panels with a fixed aspect decide, the others follow
-        for r in range(n_rows):
+        for row in range(n_rows):
             fixed, free = [], []
-            for cell in (c for c in cells if c.row == r):
-                w = column_width[cell.column]
+            for cell in (other for other in cells if other.row == row):
+                panel_width = column_width[cell.column]
                 (x0, x1), (y0, y1) = cell.limits
                 if cell.panel.kind == "map":
-                    fixed.append(w * (y1 - y0) / (x1 - x0))
+                    fixed.append(panel_width * (y1 - y0) / (x1 - x0))
                 elif cell.panel.aspect:
-                    fixed.append(w * cell.panel.aspect)
+                    fixed.append(panel_width * cell.panel.aspect)
                 else:
-                    free.append(float(np.clip(0.72 * w, 22.0, 55.0)))
-            row_height[r] = max(fixed) if fixed else max(free, default=0.0)
+                    free.append(float(np.clip(0.72 * panel_width, 22.0, 55.0)))
+            row_height[row] = max(fixed) if fixed else max(free, default=0.0)
         if max_height is not None and row_height.sum() > max_height:
             row_height *= max_height / row_height.sum()
 
@@ -456,17 +456,17 @@ def solve(panels: list[list[Panel | None]], width: float, ratios=None, letters=N
     x_start = MARGIN + np.cumsum(np.r_[0, (left + column_width + right + gap)[:-1]])
     y_top = height - MARGIN - np.cumsum(np.r_[0, (top + row_height + bottom + row_gap)[:-1]])
     for cell in cells:
-        r, c, panel = cell.row, cell.column, cell.panel
-        w = float(column_width[c])
+        row, column, panel = cell.row, cell.column, cell.panel
+        panel_width = float(column_width[column])
         (x0, x1), (y0, y1) = cell.limits
-        h = w * (y1 - y0) / (x1 - x0) if panel.kind == "map" else (w * panel.aspect if panel.aspect else float(row_height[r]))
-        h = min(h, float(row_height[r]))
-        panel_top = y_top[r] - top[r]
-        cell.outer_left = float(x_start[c])
-        cell.rect = (float(x_start[c] + left[c]), float(panel_top - h), w, float(h))
-        if panel.kind == "map" and h < w * (y1 - y0) / (x1 - x0) - 1e-6:                # limited height: keep equal units
-            shrink = h / (w * (y1 - y0) / (x1 - x0))
-            cell.rect = (cell.rect[0] + w * (1 - shrink) / 2, cell.rect[1], w * shrink, h)
+        panel_height = panel_width * (y1 - y0) / (x1 - x0) if panel.kind == "map" else (panel_width * panel.aspect if panel.aspect else float(row_height[row]))
+        panel_height = min(panel_height, float(row_height[row]))
+        panel_top = y_top[row] - top[row]
+        cell.outer_left = float(x_start[column])
+        cell.rect = (float(x_start[column] + left[column]), float(panel_top - panel_height), panel_width, float(panel_height))
+        if panel.kind == "map" and panel_height < panel_width * (y1 - y0) / (x1 - x0) - 1e-6:    # limited height: keep equal units
+            shrink = panel_height / (panel_width * (y1 - y0) / (x1 - x0))
+            cell.rect = (cell.rect[0] + panel_width * (1 - shrink) / 2, cell.rect[1], panel_width * shrink, panel_height)
         _scalebar(cell)
 
         offset = 0.0

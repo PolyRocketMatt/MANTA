@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..config import PairwiseConfig
 from ._cells import common_limits
 from ._compute import density_level
 from ._figure import plot_function
@@ -100,7 +101,7 @@ def plot_robust_weights(result, domain_model, sections: tuple[int, int] = (0, 1)
     theme = get_theme()
     images = list(_level_images(result, domain_model, sections, snapshots, config, levels))
     # the largest possible weight depends on the number of channels, so weights are shown relative to it
-    image_dof = 4.0 if config is None else config.image_dof
+    image_dof = (config or PairwiseConfig()).image_dof
     scale = ColorScale(theme.uncertainty, 0.0, 1.0, "weight / largest weight")
     panels = []
     for i, level in enumerate(images):
@@ -127,7 +128,7 @@ def plot_schedule(result) -> list[Panel]:
     x = np.arange(1, len(history) + 1)
     names = ["affine" if entry["level"] < 0 else str(i) for i, entry in zip(x, history)]
     level_axis = lambda: Axis("level", limits=(0.5, len(x) + 0.5), ticks=x, ticktext=names)
-    n_parameters = np.array([entry["n_parameters"] if entry["level"] < 0 else 2 * entry["n_parameters"] for entry in history], float)
+    n_parameters = np.array([entry["n_parameters"] for entry in history], float)
     return [Panel([Line(x, [entry["sigma"] for entry in history], marker="o")], x=level_axis(), y=Axis("blur width σ (µm)", log=True)),
             Panel([Line(x, n_parameters, marker="o")], x=level_axis(), y=Axis("field parameters", log=True)),
             Panel([Line(x, [np.sqrt(entry["noise_variance"]) for entry in history], marker="o")], x=level_axis(), y=Axis("residual sd τ")),

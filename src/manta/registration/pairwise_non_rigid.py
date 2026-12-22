@@ -29,7 +29,7 @@ from ..backend import get_backend, Backend
 from ..config import PairwiseConfig
 from ..core.bspline import Lattice
 from ..core.graph import median_spacing
-from ._common import _alpha_from_scale, _occupied_area, _stack_theta, _channels
+from ._common import _smoothness_from_scale, _occupied_area, _stack_coefficients, _channels
 from ._estep import _estep_knn
 from ._image import _auto_schedule, _image_stage, _rotation_search
 from ._posterior import _design_effect, _observed_information
@@ -184,7 +184,7 @@ def align_non_rigid(
         )
         n_domain_channels = source_channels.shape[1] - (source_channels.shape[1] > 1)
         _, _, bending_precision = _bending_matrices(lattice)
-        smoothness = _alpha_from_scale(lattice.n_control, extent, config.deformation_scale)
+        smoothness = _smoothness_from_scale(lattice.n_control, extent, config.deformation_scale)
         prior_precision = (smoothness * bending_precision + ridge * sp.eye(lattice.n_control)).tocsr()
 
         # Optional exhaustive rotation search for large residual rotations (not found by the rigid alignment)
@@ -225,7 +225,7 @@ def align_non_rigid(
         )
         image_energy = info["energy"]
         image_history.append(
-            dict(level=level, sigma=sigma, n_parameters=lattice.n_control, n_domains=n_domain_channels,
+            dict(level=level, sigma=sigma, n_parameters=2 * lattice.n_control, n_domains=n_domain_channels,
                  noise_variance=info["noise_variance"], pixels_per_noise_sample=info["pixels_per_noise_sample"],
                  mesh_shape=info["mesh_shape"],
                  n_evaluations=sum(entry["n_evaluations"] for entry in info["history"]))
@@ -244,7 +244,7 @@ def align_non_rigid(
     tear_weights = np.ones(stencils.shape[0])
     basis = lattice.basis(source)
     n_control = lattice.n_control
-    initial_smoothness = _alpha_from_scale(n_control, extent, config.deformation_scale)
+    initial_smoothness = _smoothness_from_scale(n_control, extent, config.deformation_scale)
     smoothness = initial_smoothness
     smoothness_rate = config.smoothness_prior_shape / initial_smoothness      # rate of the Gamma prior
     kernel_variance = (config.point_sigma_start * spacing) ** 2
@@ -386,7 +386,7 @@ def align_non_rigid(
     joint_prior_precision = np.block([[component_precision, zeros], [zeros, component_precision]])
     posterior_covariance = backend.inv(information_psd + joint_prior_precision)
     posterior_covariance = 0.5 * (posterior_covariance + posterior_covariance.T)
-    stacked_mode = _stack_theta(posterior_coefficients)
+    stacked_mode = _stack_coefficients(posterior_coefficients)
     if reference_coefficients is not None:
         if posterior_lattice is lattice:
             posterior_reference = reference_coefficients
@@ -396,7 +396,7 @@ def align_non_rigid(
             posterior_reference = np.linalg.solve(
                 gram, posterior_basis.T @ (lattice.basis(source) @ reference_coefficients)
             )
-        mode_offset = stacked_mode - _stack_theta(posterior_reference)
+        mode_offset = stacked_mode - _stack_coefficients(posterior_reference)
     else:
         mode_offset = stacked_mode
 

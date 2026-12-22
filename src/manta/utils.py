@@ -5,6 +5,7 @@ import os
 import random
 
 import numpy as np
+import torch
 
 
 __all__ = ["set_seed", "check_random_state"]
@@ -29,13 +30,9 @@ def set_seed(seed: int, deterministic_torch: bool = True) -> None:
     random.seed(seed)
     np.random.seed(seed)
     os.environ["PYTHONHASHSEED"] = str(seed)
-    try:
-        import torch
-        torch.manual_seed(seed)
-        if deterministic_torch:
-            torch.use_deterministic_algorithms(True, warn_only=True)
-    except ImportError:
-        pass
+    torch.manual_seed(seed)
+    if deterministic_torch:
+        torch.use_deterministic_algorithms(True, warn_only=True)
 
 
 def check_random_state(seed) -> np.random.Generator:

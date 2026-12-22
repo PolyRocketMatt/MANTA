@@ -14,7 +14,7 @@ from ..backend import Backend, get_backend
 from ..config import PairwiseConfig
 from ..core.bspline import Lattice
 from ..core.graph import median_spacing
-from ..registration._common import _stack_theta, _unstack_theta
+from ..registration._common import _stack_coefficients, _unstack_coefficients
 from ..registration.pairwise_non_rigid import align_non_rigid
 from ..registration.pairwise_rigid import align_rigid
 
@@ -68,7 +68,7 @@ class PairConstraint:
     @property
     def stacked_coefficients(self) -> np.ndarray:
         """``posterior_coefficients`` as a (2 * n_control,) vector, x-components first."""
-        return _stack_theta(self.posterior_coefficients)
+        return _stack_coefficients(self.posterior_coefficients)
 
 
 def _common_frame(coords: list, config: PairwiseConfig):
@@ -238,7 +238,7 @@ def _combine(forward, backward, weight: float, mode: str) -> PairConstraint:
     absolute, relative = _inverse_consistency(forward, backward)
     return PairConstraint(
         posterior_lattice=forward.posterior_lattice,
-        posterior_coefficients=_unstack_theta(stacked_coefficients),
+        posterior_coefficients=_unstack_coefficients(stacked_coefficients),
         information=information,
         prior_gradient=linear - information @ stacked_coefficients,
         dof=float(weight * (forward.dof + backward.dof)),

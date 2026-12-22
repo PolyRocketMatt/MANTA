@@ -26,7 +26,37 @@ PALETTES = {
 
 @dataclass(frozen=True)
 class Theme:
-    """Visual constants of all figures. Change them with :func:`set_theme`."""
+    """
+    Visual constants of all figures. Change them with :func:`set_theme`.
+
+    Sizes and widths are in points and refer to the printed figure; colours are hexadecimal.
+
+    Attributes
+    ----------
+    font_family : tuple of str
+        Fonts in order of preference; those that are not installed are skipped.
+    text_size, small_size, letter_size : float
+        Text size of axis labels and panel titles; of tick labels, legends and annotations; and of the panel letters.
+    axis_width, line_width : float
+        Width of the axes with their ticks, and of lines.
+    marker_size : float
+        Diameter of markers.
+    tick_length : float
+        Length of the ticks.
+    source, target : str
+        Colours of the moving and the fixed section.
+    primary, accent, secondary, tertiary : str
+        Colours of the main result, of its contrast, and of a third and a fourth group.
+    context, faint : str
+        Colours of reference values, and of cells in the background.
+    highlight : str
+        Colour of frames and lines drawn on top of the data.
+    ink : str
+        Colour of text and axes.
+    sequential, uncertainty, diverging, cyclic : str
+        Matplotlib colour maps of magnitudes, of standard deviations and similar quantities, of signed values, and of
+        angles.
+    """
     font_family: tuple[str, ...] = ("Arial", "Helvetica", "Liberation Sans", "DejaVu Sans")
     text_size: float = 7.0                  # axis labels and panel titles
     small_size: float = 6.0                 # tick labels, legends, annotations

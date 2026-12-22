@@ -9,6 +9,7 @@ See :class:`~manta.backend.Backend` for the primitives a backend implements.
 """
 from ._base import Backend
 from ._numpy import NumpyBackend
+from ._torch import TorchBackend
 
 
 _DEFAULT: Backend = NumpyBackend()
@@ -22,28 +23,15 @@ __all__ = [
 ]
 
 
-def __getattr__(name):
-    if name == "TorchBackend":
-        from ._torch import TorchBackend
-        return TorchBackend
-    raise AttributeError(name)
-
-
 def available_backends() -> list[str]:
     """
-    Names of the backends that can be created in the current environment.
+    Names accepted by :func:`get_backend`.
 
     Returns
     -------
     list of str
     """
-    names = ["numpy"]
-    try:
-        import torch  # noqa: F401
-        names.append("torch")
-    except ImportError:
-        pass
-    return names
+    return ["numpy", "torch"]
 
 
 def get_backend(backend: str | Backend | None = None, **kwargs) -> Backend:
@@ -66,8 +54,6 @@ def get_backend(backend: str | Backend | None = None, **kwargs) -> Backend:
     ------
     ValueError
         If the name is unknown.
-    ImportError
-        If ``"torch"`` is requested and PyTorch is not installed.
     """
     if backend is None:
         return _DEFAULT
@@ -77,7 +63,6 @@ def get_backend(backend: str | Backend | None = None, **kwargs) -> Backend:
     if name == "numpy":
         return NumpyBackend()
     if name == "torch":
-        from ._torch import TorchBackend
         return TorchBackend(**kwargs)
     raise ValueError(f"unknown backend {backend!r}; available: {available_backends()}")
 

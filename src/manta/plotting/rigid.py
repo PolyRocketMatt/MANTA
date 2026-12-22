@@ -121,7 +121,7 @@ def plot_rigid_summary(rigid) -> list[Panel]:
     theme = get_theme()
     history = [entry for entry in rigid.history if entry.get("status") == "ok"]
     x = np.arange(len(history))
-    bin_axis = lambda: Axis("bin size (µm)", limits=(-0.6, len(x) - 0.4), ticks=x, ticktext=[f"{entry['scale']:g}" for entry in history])
+    bin_axis = lambda: Axis("bin size (µm)", limits=(-0.6, len(x) - 0.4), ticks=x, ticktext=[f"{entry['bin_size']:g}" for entry in history])
     matches, accepted = (np.array([entry[key] for entry in history], float) for key in ("n_matches", "n_inliers"))
     similarity = np.array([entry["mean_cosine_sim_inliers"] for entry in history])
     return [Panel([Bars(x, matches, "#C9CDD4", label="all"), Bars(x, accepted, theme.primary, label="accepted")], x=bin_axis(), y=Axis("matches"), legend="auto"),

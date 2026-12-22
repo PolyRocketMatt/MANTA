@@ -8,9 +8,10 @@ import scipy.sparse as sp
 
 import manta
 from manta.plotting import rigid_trace
-from manta.registration import _image
+from manta.registration import _image, pairwise_non_rigid
 from manta.registration._common import _channels, _occupied_area
 from manta.core.bspline import Lattice
+from manta.core.graph import median_spacing
 
 from conftest import make_sections, rotation, wave
 
@@ -34,7 +35,7 @@ def test_rigid_recovers_a_known_transform_with_default_settings(moved):
     *arguments, truth = moved
     result = manta.align_rigid(*arguments, verbose=False)
     extent = max(np.ptp(arguments[0], 0).max(), np.ptp(arguments[1], 0).max())
-    np.testing.assert_allclose([h["scale"] for h in result.history], [extent / 4, extent / 8, extent / 16])
+    np.testing.assert_allclose([h["bin_size"] for h in result.history], [extent / 4, extent / 8, extent / 16])
     angle = np.rad2deg(np.arctan2(result.rotation[1, 0], result.rotation[0, 0]))
     assert angle == pytest.approx(-ANGLE, abs=4)
     assert np.sqrt(((result.source_transformed - truth) ** 2).sum(1).mean()) < 0.025 * extent
@@ -145,6 +146,29 @@ def test_automatic_deformation_scale(sections, domain_arguments, fast_config, do
                                    transform=transform, backend=backend, verbose=False)
     np.testing.assert_allclose(result.transform(), direct.transform(), atol=1e-6)
     assert np.linalg.norm(result.transform() - a.coords, axis=1).mean() < 120            # 370 um without the transform
+
+
+def test_candidate_scales_are_fitted_with_the_transform(sections, fast_config, monkeypatch):
+    """Every candidate and the final registration start at the given transform."""
+    a, b = sections
+    transform, received, align = (rotation(-12), np.zeros(2)), [], pairwise_non_rigid.align_non_rigid
+
+    def record(*args, **kwargs):
+        received.append(kwargs.get("transform"))
+        return align(*args, **kwargs)
+
+    monkeypatch.setattr(pairwise_non_rigid, "align_non_rigid", record)
+    config = fast_config(auto_deformation_scale=(0.001, 0.02), point_max_iter=1)
+    align(a.coords @ rotation(12).T, b.coords, config=config, transform=transform, verbose=False)
+    assert len(received) == 3 and all(given is transform for given in received)
+
+
+def test_kernel_width_respects_its_lower_limit(sections, fast_config):
+    a, b = sections
+    smallest = 4.0 * median_spacing(a.coords)
+    widths = [np.sqrt(manta.align_non_rigid(a.coords, b.coords, config=fast_config(point_sigma_min=limit), verbose=False).kernel_variance)
+              for limit in (0.5, 4.0)]
+    assert widths[0] < smallest and widths[1] >= smallest * (1 - 1e-9)
 
 
 def test_steps_are_silent(sections, fast_config, capfd):

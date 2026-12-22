@@ -8,7 +8,7 @@ import numpy as np
 
 from ..config import PairwiseConfig
 from ..core.graph import median_spacing
-from ..registration._common import _alpha_from_scale
+from ..registration._common import _smoothness_from_scale
 from ._figure import plot_function
 from ._marks import Axis, Panel, Points, Rule, Span, Text, segments
 from ._theme import get_theme
@@ -37,7 +37,7 @@ def plot_learned_parameters(result, config=None) -> Panel:
     rows = [("kernel width σ (µm)", config.point_sigma_start * spacing, float(np.sqrt(result.kernel_variance))),
             ("outlier weight <i>w</i>", config.outlier_weight_init, result.outlier_weight),
             ("label noise ν", config.label_noise_init, result.label_noise),
-            ("smoothness α", _alpha_from_scale(result.lattice.n_control, extent, config.deformation_scale), result.smoothness)]
+            ("smoothness α", _smoothness_from_scale(result.lattice.n_control, extent, config.deformation_scale), result.smoothness)]
     names, starts, finals = zip(*rows)
     y = np.arange(len(rows))[::-1].astype(float)
     ratio = np.array([final / start for start, final in zip(starts, finals)])

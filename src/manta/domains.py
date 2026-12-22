@@ -119,7 +119,7 @@ class DomainModel:
         Number of principal components of the pooled features that the mixture is fitted on.
     n_diffusion : int
         Random-walk steps over which the embeddings are diffused.
-    k_graph : int
+    n_neighbours : int
         Number of neighbours in the spatial graph.
     max_fit_cells : int
         Largest number of cells, pooled over all sections, used to fit the mixture.
@@ -156,7 +156,7 @@ class DomainModel:
         n_iter: int = DomainConfig.n_iter,
         n_features: int = DomainConfig.n_features,
         n_diffusion: int = DomainConfig.n_diffusion,
-        k_graph: int = DomainConfig.k_graph,
+        n_neighbours: int = DomainConfig.n_neighbours,
         max_fit_cells: int = DomainConfig.max_fit_cells,
         seed: int = DomainConfig.seed,
         balanced: bool = DomainConfig.balanced,
@@ -167,7 +167,7 @@ class DomainModel:
         self.n_iter = n_iter
         self.n_features = n_features
         self.n_diffusion = n_diffusion
-        self.k_graph = k_graph
+        self.n_neighbours = n_neighbours
         self.max_fit_cells = max_fit_cells
         self.seed = seed
         self.balanced = balanced
@@ -195,7 +195,7 @@ class DomainModel:
         blocks = []
         self.graphs = []
         for section, (pca, nmf) in zip(slices, embeddings):
-            adjacency = graphs[len(blocks)] if graphs is not None else knn_graph(section.coords, self.k_graph)
+            adjacency = graphs[len(blocks)] if graphs is not None else knn_graph(section.coords, self.n_neighbours)
             self.graphs.append(adjacency)
             transition = random_walk(adjacency)
             blocks.append(diffuse(transition, pca, self.n_diffusion) + diffuse(transition, nmf, self.n_diffusion))
@@ -335,7 +335,7 @@ class DomainModel:
         """
         return self.posteriors(section, level).argmax(1)
 
-    def refine_3d(self, coords3d: list[np.ndarray], k: int = 12, beta: float | None = None,
+    def refine_3d(self, coords: list[np.ndarray], n_neighbours: int = 12, beta: float | None = None,
                   n_iter: int | None = None, verbose: bool = True) -> list[np.ndarray]:
         """
         Smooth the posteriors on a 3D neighbourhood graph of the aligned stack.
@@ -344,9 +344,9 @@ class DomainModel:
 
         Parameters
         ----------
-        coords3d : list of (n_cells, 3) array
+        coords : list of (n_cells, 3) array
             Aligned positions of the cells of every section.
-        k : int
+        n_neighbours : int
             Number of neighbours in the graph.
         beta : float, optional
             Coupling of the Potts model. By default that of the model.
@@ -364,8 +364,8 @@ class DomainModel:
         n_iter = self.n_iter if n_iter is None else n_iter
         if verbose:
             print("  Refining domains on the aligned stack")
-        sizes = [len(coords) for coords in coords3d]
-        transition = random_walk(knn_graph(np.concatenate(coords3d, 0), k, edge_alpha=4.0))
+        sizes = [len(section_coords) for section_coords in coords]
+        transition = random_walk(knn_graph(np.concatenate(coords, 0), n_neighbours, edge_alpha=4.0))
         refined = potts_mean_field(np.concatenate(self.log_likelihoods_, 0),
                                    np.log(self.mixture_.weights_ + 1e-12), transition,  # type: ignore
                                    beta, n_iter, initial=np.concatenate(self.posteriors_, 0))

@@ -215,7 +215,7 @@ def plot_match_residuals(result, min_support: float = 0.2, bins: int = 60) -> li
 
 @plot_function
 def plot_correspondence(result, domain_model, sections: tuple[int, int] = (0, 1), cells: Sequence[int] | None = None, config=None,
-                        matches: dict | None = None, seed: int = 0) -> list[Panel]:
+                        matches: dict | None = None) -> list[Panel]:
     """
     Candidate partners of single target cells, coloured by their responsibility: the probability of being the partner.
 
@@ -235,8 +235,6 @@ def plot_correspondence(result, domain_model, sections: tuple[int, int] = (0, 1)
         Configuration of the registration.
     matches : dict, optional
         Output of :func:`correspondences`, to avoid computing it again.
-    seed : int
-        Not used; the default cells are not random.
     """
     theme, sigma = get_theme(), float(np.sqrt(result.kernel_variance))
     matches = matches or correspondences(result, domain_model, sections, config)
