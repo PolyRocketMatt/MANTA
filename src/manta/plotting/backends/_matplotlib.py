@@ -225,6 +225,7 @@ class MatplotlibRenderer(Renderer):
                 continue
             handle.set_ticks(list(ticks), [to_mathtext(label) for label in labels])
             handle.set_tick_params(pad=GAP / MM_PER_POINT * scale)
+        plt.setp(ax.get_yticklabels(), va="center")
         if not panel.x.visible:
             ax.spines["bottom"].set_visible(False)
         if not panel.y.visible:
@@ -250,6 +251,8 @@ class MatplotlibRenderer(Renderer):
         axis = bar.ax.xaxis if horizontal else bar.ax.yaxis
         axis.set_ticklabels([to_mathtext(label) for label in labels])
         axis.set_tick_params(length=theme.tick_length / 2 * scale, width=0.4 * scale, pad=GAP / MM_PER_POINT * scale)
+        if not horizontal:
+            plt.setp(bar.ax.get_yticklabels(), va="center")
         if scale_.label:
             bar.set_label(to_mathtext(scale_.label), labelpad=GAP / MM_PER_POINT * scale)
 
@@ -258,7 +261,7 @@ class MatplotlibRenderer(Renderer):
         theme = get_theme()
         x, y = cell.outer_left, cell.rect[1] + cell.rect[3] + 0.9
         if cell.letter:
-            lift = cell.title.count("\n") * 1.2 * theme.text_size * MM_PER_POINT
+            lift = cell.title.count("\n") * 1.4 * theme.text_size * MM_PER_POINT
             fig.text(x / layout.width, (y + lift) / layout.height, cell.letter, fontsize=theme.letter_size * scale, fontweight="bold", va="bottom", ha="left")
         if cell.title:
             from .._text import text_size

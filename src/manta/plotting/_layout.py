@@ -437,7 +437,7 @@ def solve(panels: list[list[Panel | None]], width: float, ratios=None, letters=N
             letter_width = text_size(cell.letter, theme.letter_size, bold=True)[0] + 1.2 if cell.letter else 0.0
             cell.title = _wrap(cell.panel.title, room - letter_width, theme.text_size) if cell.panel.title else ""
             lines = cell.title.count("\n") + 1 if cell.title else (1 if cell.letter else 0)
-            top[cell.row] = max(top[cell.row], lines * label_height + 1.0 if lines else 0.6)
+            top[cell.row] = max(top[cell.row], (1.2 * lines - 0.2) * label_height + 1.3 if lines else 0.6)
 
     rows_of_legend = legend_rows(list(figure_entries.values()), width - 2 * MARGIN)
     legend_height = len(rows_of_legend) * (tick_height + 0.5) + (1.6 if rows_of_legend else 0.0)
