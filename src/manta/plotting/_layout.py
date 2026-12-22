@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ._marks import (RGB, Arrows, Axis, Band, Bars, ColorScale, Line, MixedPoints, Panel, Points, Points3D, Raster, Rule, Span,
+from ._marks import (RGB, Arrows, Axis, Band, Bars, ColorScale, Line, MixedPoints, Panel, Points, Points3D, Raster, Rule,
                      Text)
 from ._text import format_ticks, nice_ticks, text_size
 from ._theme import get_theme

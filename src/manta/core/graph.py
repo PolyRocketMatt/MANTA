@@ -6,10 +6,12 @@ import scipy.sparse as sp
 
 from scipy.spatial import cKDTree  # type: ignore[import-not-found]
 
+from ..config import DomainConfig
+
 
 def knn_graph(
     coords: np.ndarray,
-    k: int = 10,
+    k: int = DomainConfig.k_graph,
     edge_alpha: float = 3.0
 ) -> sp.csr_matrix:
     """

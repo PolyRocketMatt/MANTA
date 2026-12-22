@@ -5,6 +5,7 @@ from typing import Sequence
 
 import numpy as np
 
+from ..config import PairwiseConfig
 from ..core.graph import median_spacing
 from ._cells import cell_points, value_map
 from ._compute import correspondences
@@ -54,7 +55,8 @@ _TRACES = {
 
 @plot_function
 def plot_convergence(result, quantities: Sequence[str] = ("sigma", "w", "nu", "alpha", "change", "gain", "k", "min_detJ"), ncols: int = 4,
-                     tolerance: float | None = 0.01, fold_threshold: float | None = 0.1) -> list[list[Panel]]:
+                     tolerance: float | None = PairwiseConfig.point_tol,
+                     fold_threshold: float | None = PairwiseConfig.fold_threshold) -> list[list[Panel]]:
     """
     Parameters and diagnostics of the point stage at every iteration.
 
@@ -88,7 +90,7 @@ def plot_convergence(result, quantities: Sequence[str] = ("sigma", "w", "nu", "a
 
 
 @plot_function
-def plot_acceptance_test(result, tolerance: float = 0.1) -> Panel:
+def plot_acceptance_test(result, tolerance: float = PairwiseConfig.point_gate_tol) -> Panel:
     """Misfit of the finest density images for the field of the image stage and of the point stage, with the acceptance limit."""
     gate = next((h for h in result.history_point if "gate_eA" in h), None)
     if gate is None:

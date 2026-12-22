@@ -246,7 +246,6 @@ class _Drawing:
 
     # ------------------------------------------------------------ marks
     def points(self, mark: Points, number: str, legend, units_per_mm: float, subset=slice(None)):
-        n = len(np.atleast_1d(mark.x))
         size = mark.diameter / units_per_mm * self.px if mark.diameter else mark.size * self.pt
         marker = dict(size=max(size, 1.3), symbol=MARKERS[mark.marker], opacity=mark.alpha, line=dict(width=0))
         hover = {key: np.asarray(values)[subset] for key, values in mark.hover.items()}

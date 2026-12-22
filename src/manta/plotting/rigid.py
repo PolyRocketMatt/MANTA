@@ -5,7 +5,7 @@ import numpy as np
 
 from ._cells import cell_points, common_limits, subsample
 from ._figure import plot_function
-from ._marks import Axis, Bars, Line, Panel, Points, Rule, segments
+from ._marks import Axis, Bars, Line, Panel, Points, segments
 from ._theme import get_theme
 from .alignment import plot_overlay
 

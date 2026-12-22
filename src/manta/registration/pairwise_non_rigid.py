@@ -83,8 +83,8 @@ def align_non_rigid(
     """
     if config is not None and config.auto_deformation_scale:
         return _select_deformation_scale(source_coords, target_coords, R, S, pi, memberships, config,
-                                         lattice, extent, spacing, callback, backend)
-
+                                         lattice=lattice, extent=extent, spacing=spacing, transform=transform,
+                                         callback=callback, backend=backend, verbose=verbose)
 
     bk = get_backend(backend)
     cfg = config or PairwiseConfig()
@@ -192,8 +192,6 @@ def align_non_rigid(
         )
         if callback is not None:
             callback("image", level, lattice, theta)
-        if cfg.verbose:
-            print("image", image_history[-1])
 
     # Stage B setup: final lattice, domain level, bending stencils and initial hyper-parameters
     refine_to(refinements[-1] + cfg.point_refinements)
@@ -285,8 +283,6 @@ def align_non_rigid(
 
         if callback is not None:
             callback("point", iteration, lattice, theta)
-        if verbose:
-            print("point", point_history[-1])
         if iteration >= 2 and max_change < cfg.point_tol * spacing:
             break
 
@@ -407,8 +403,10 @@ def _select_deformation_scale(
     lattice: Lattice | None = None,
     extent: float | None = None,
     spacing: float | None = None,
+    transform=None,
     callback=None,
-    backend: Backend | None =None,
+    backend: Backend | None = None,
+    verbose: bool = True,
 ) -> NonRigidAlignment:
     """
     Choose ``deformation_scale`` among ``config.auto_deformation_scale`` by the held-out point log-likelihood.
@@ -418,7 +416,7 @@ def _select_deformation_scale(
     by the mean log-likelihood gain of the held-out cells; the best candidate is refitted on all cells.
     """
     if config is None:
-        raise ValueError(f"config can not be None")
+        raise ValueError("config can not be None")
 
     target = np.asarray(target_coords, float)
     rng = np.random.default_rng(config.auto_seed)
@@ -439,10 +437,11 @@ def _select_deformation_scale(
     has_domains = R is not None and config.use_domains
     hierarchy = memberships if memberships is not None else ([np.eye(R.shape[1])] if has_domains else None) # type: ignore
     scores = {}
-    for candidate in config.auto_deformation_scale: # type: ignore
+    for candidate in tqdm(config.auto_deformation_scale, desc="Selecting the deformation scale", disable=not verbose): # type: ignore
         cfg = replace(config, deformation_scale=float(candidate), auto_deformation_scale=None)
         result = align_non_rigid(source_coords, target[~held_out], R, S[~held_out] if has_domains else None, pi, # type: ignore
-                               memberships, cfg, lattice, extent, spacing, None, backend)
+                               memberships, cfg, lattice=lattice, extent=extent, spacing=spacing,
+                               transform=transform, backend=backend, verbose=False)
         if has_domains:
             merge = hierarchy[min(cfg.point_domain_level, len(hierarchy) - 1)]  # type: ignore
             source_level, target_level, frequencies = R @ merge, S[held_out] @ merge, np.asarray(pi) @ merge # type: ignore
@@ -457,7 +456,7 @@ def _select_deformation_scale(
     # Refit with the best candidate on all cells
     best = max(scores, key=scores.get) # type: ignore
     cfg = replace(config, deformation_scale=best, auto_deformation_scale=None)
-    result = align_non_rigid(source_coords, target_coords, R, S, pi, memberships, cfg, lattice, extent, spacing,
-                           callback, backend)
+    result = align_non_rigid(source_coords, target_coords, R, S, pi, memberships, cfg, lattice=lattice, extent=extent,
+                             spacing=spacing, transform=transform, callback=callback, backend=backend, verbose=verbose)
     result.selection = dict(parameter="deformation_scale", scores=scores, chosen=best)
     return result

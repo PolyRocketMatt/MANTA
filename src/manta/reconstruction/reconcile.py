@@ -12,17 +12,16 @@ import numpy as np
 from scipy.linalg import LinAlgError, cho_factor, cho_solve
 from tqdm.auto import tqdm
 
-from ..config import PairwiseConfig, StackConfig
+from ..backend import get_backend
+from ..config import PairwiseConfig
 from ..core.bspline import Lattice
 from ..core.graph import median_spacing
 from ..registration._common import _stack_theta, _unstack_theta
-from ..registration.pairwise_non_rigid import NonRigidAlignment, align_non_rigid
-from ..registration.pairwise_rigid import RigidAlignment, align_rigid
-
-from .stack import StackResult, assemble
+from ..registration.pairwise_non_rigid import align_non_rigid
+from ..registration.pairwise_rigid import align_rigid
 
 
-__all__ = ["PairConstraint", "align_bidirectional", "reconcile_pairs", "reconstruct_bidirectional"]
+__all__ = ["PairConstraint", "align_bidirectional", "reconcile_pairs"]
 
 ReconciliationMode = Literal["consensus", "product", "forward", "backward"]
 
@@ -106,6 +105,7 @@ def align_bidirectional(
     backward : {(l, k): PairResult} with l > k (source l, target k)
     """
     cfg = config or PairwiseConfig()
+    backend = get_backend(backend)      # resolved here: worker processes do not see the default of set_backend
     n_sections = len(coords)
     lattice, extent = _common_frame(coords, cfg)
     spacing = float(np.median([median_spacing(c) for c in coords]))
@@ -124,15 +124,16 @@ def align_bidirectional(
         rigid_alignment = align_rigid(coords[source], coords[target], source_embedding, target_embedding, cfg, verbose=False)
 
         # Non-Rigid Alignment
-        return align_non_rigid(rigid_alignment.source_transformed, coords[target], source_posteriors, target_posteriors,
-                               domain_frequencies, memberships, cfg, lattice=lattice, extent=extent, # type: ignore
-                               transform=None, spacing=spacing, backend=backend, verbose=False)
+        result = align_non_rigid(rigid_alignment.source_transformed, coords[target], source_posteriors, target_posteriors,
+                                 domain_frequencies, memberships, cfg, lattice=lattice, extent=extent, # type: ignore
+                                 transform=None, spacing=spacing, backend=backend, verbose=False)
+        return pair, result     # parallel results arrive in the order of completion
 
     if n_jobs == 1:
-        results = [run(pair) for pair in tqdm(jobs, desc="Registering pairs (both directions)", disable=not verbose)]
+        results = dict(run(pair) for pair in tqdm(jobs, desc="Registering pairs (both directions)", disable=not verbose))
     else:
         with Parallel(n_jobs=n_jobs, return_as="generator_unordered") as parallel:
-            results = list(
+            results = dict(
                 tqdm(
                     parallel(delayed(run)(pair) for pair in jobs),
                     total=len(jobs),
@@ -141,8 +142,8 @@ def align_bidirectional(
                 )
             )
 
-    forward = {pair: result for pair, result in zip(jobs, results) if pair[0] < pair[1]}
-    backward = {pair: result for pair, result in zip(jobs, results) if pair[0] > pair[1]}
+    forward = {pair: results[pair] for pair in jobs if pair[0] < pair[1]}
+    backward = {pair: results[pair] for pair in jobs if pair[0] > pair[1]}
     return forward, backward
 
 
@@ -247,57 +248,3 @@ def reconcile_pairs(forward: dict, backward: dict, mode: ReconciliationMode = "c
         # Both directions: tempered product
         constraints[(k, l)] = _combine(forward_result, backward_result, weight, mode)
     return constraints
-
-
-def reconstruct_bidirectional(
-    coords: list[np.ndarray],
-    z: np.ndarray,
-    embeddings: list[np.ndarray],
-    posteriors: list[np.ndarray] | None = None,
-    domain_frequencies: np.ndarray | None = None,
-    memberships: list[np.ndarray] | None = None,
-    skip: int = 1,
-    mode: ReconciliationMode = "consensus",
-    pair_config: PairwiseConfig | None = None,
-    stack_config: StackConfig | None = None,
-    backend=None,
-    n_jobs: int = 1,
-    verbose: bool = False,
-    pairs: tuple[dict, dict] | None = None,
-) -> tuple[StackResult, dict, dict]:
-    """
-    One 3D reconstruction from forward and backward pairwise registrations.
-
-    Parameters
-    ----------
-    coords, z : per-section (N_k, 2) coordinates (rigidly pre-aligned) and section positions (increasing).
-    posteriors, domain_frequencies, memberships : shared domain model (optional).
-    skip : neighbour distance beyond adjacent sections (1 = pairs k <-> k+1 and k <-> k+2).
-    mode : how the two directions are combined (see :func:`reconcile_pairs`).
-    pair_config, stack_config : configurations of the registrations and of the assembly.
-    backend, n_jobs, verbose : compute backend, parallel workers and progress output.
-    pairs : optional precomputed ``(forward, backward)`` registrations (e.g. to compare modes without
-        re-registering).
-
-    Returns
-    -------
-    stack : :class:`StackResult` (``stack.aligned(k, coords[k])`` gives the corrected cells of section k)
-    constraints : {(k, l): PairConstraint} that entered the assembly (with inverse-consistency diagnostics)
-    registrations : {"forward": ..., "backward": ...} the raw pairwise results
-    """
-    z = np.asarray(z, float)
-    if len(z) > 1 and not np.all(np.diff(z) > 0):
-        raise ValueError("sections must be ordered with strictly increasing z")
-
-    # Registrations in both directions (or reuse)
-    if pairs is None:
-        forward, backward = align_bidirectional(coords, embeddings, posteriors, domain_frequencies, 
-                                                memberships, skip, pair_config, backend, n_jobs, verbose)
-    else:
-        forward, backward = pairs
-
-    # One constraint per section pair, then the usual artefact / anatomy assembly
-    constraints = reconcile_pairs(forward, backward, mode)
-    extent = _common_frame(coords, pair_config or PairwiseConfig())[1]
-    stack = assemble(coords, z, constraints, stack_config, extent=extent, verbose=verbose)
-    return stack, constraints, dict(forward=forward, backward=backward)

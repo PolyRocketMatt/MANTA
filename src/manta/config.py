@@ -6,6 +6,8 @@ from typing import Literal, Optional
 
 import numpy as np
 
+from numpy.typing import DTypeLike
+
 
 __all__ = ["RepresentationConfig", "DomainConfig", "PairwiseConfig", "StackConfig", "config_to_dict"]
 
@@ -23,8 +25,10 @@ class RepresentationConfig:
     nmf_max_iter: int = 400
     nmf_tolerance: float = 1e-4
     chunk_size: int = 100_000
-    dtype=np.float64
+    dtype: DTypeLike = np.float64
     nnls_iter: int = 200
+
+    seed: int = 42
 
 
 @dataclass
@@ -48,7 +52,7 @@ class PairwiseConfig:
     """Parameters of :func:`manta.register_pair` (pairwise registration)."""
     
     # Rigid pre-alignment
-    scales: tuple[float] = (0.5,)
+    scales: tuple[float, ...] | None = None         # bin sizes in coordinate units; None = 1/4, 1/8, 1/16 of the extent
     min_bin_points: int = 16
     min_similarity: float = 0.0
     mutual_match: bool = True
@@ -81,8 +85,8 @@ class PairwiseConfig:
     image_outer: int = 3                # alternative there <-> (tau^2)
     image_dof: float = 4.0              # student-t pixel noise (robust to missing tisue); None = Gaussian
 
-    # (TEST - Making stage A faster)
-    image_precondition: str | None = "level"
+    image_precondition: str | None = "level"        # Gauss-Newton preconditioner: "level" = built once per blur width,
+                                                    # "outer" = rebuilt at every alternation; None = plain L-BFGS
 
     # Stage A - Toggles for hard inputs
     rotation_search: bool = False       # exhaustive rotation search before the affine stage
@@ -94,7 +98,7 @@ class PairwiseConfig:
     auto_deformation_scale: tuple | None = None # candidate deformation scales chosen by held-out likelihood
     auto_holdout: float = 0.1           # fraction of target blocks (or cells) held out
     auto_holdout_block: float | None = 0.08 # block size (as fraction of extent); None = random cells
-    auto_seed: int = 0
+    auto_seed: int = 42
 
     # Stage B - Point likelihood
     point_mode: str = "auto"            # "auto": keep stage B only if it does not degrade finest image fit
@@ -102,7 +106,7 @@ class PairwiseConfig:
     point_refinements: int = 0          # extra lattice halvings for the point stage
     point_domain_level: int = 1         # domain level used by point stage
     point_sigma_start: float = 2.0      # initial sigma in cell spacings
-    point_sigma_min = 0.5               # floor for sigma in cell spacings
+    point_sigma_min: float = 0.5        # floor for sigma in cell spacings
     point_max_iter: int = 25            
     point_tol: float = 0.01             # stop when the largest displacement change < tol * spacing
 
@@ -127,7 +131,6 @@ class PairwiseConfig:
     deflate_information: bool = True                # divice the observed information by the spatial design effect
     max_posterior_points: int = 1200                # posterior on the finest lattice levels with at most this many points
     use_domains: bool = True
-    verbose: bool = False
 
     # General
     seed: int = 42

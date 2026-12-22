@@ -34,14 +34,6 @@ class Mesh:
         shape = np.ceil((upper - lower) / h).astype(int) + 2
         return cls(lower, h, shape)
 
-    @staticmethod
-    def size_for(points_list, h: float, pad: float) -> tuple[int, int]:
-        """Shape of the mesh :meth:`covering` would create."""
-        points = np.concatenate([np.atleast_2d(p) for p in points_list], 0)
-        extent = points.max(0) - points.min(0) + 2 * pad
-        shape = np.ceil(extent / h).astype(int) + 2
-        return int(shape[0]), int(shape[1])
-
     @property
     def n_pixels(self) -> int:
         return self.shape[0] * self.shape[1]
@@ -59,11 +51,6 @@ class Mesh:
                 weight = (fraction[:, 0] if di else 1 - fraction[:, 0]) * (fraction[:, 1] if dj else 1 - fraction[:, 1])
                 corners.append((index, weight))
         return corners
-
-    def _corners(self, points):
-        """Backwards-compatible (indices, weights) lists."""
-        corners = self.corners(points)
-        return [index for index, _ in corners], [weight for _, weight in corners]
 
     def splat(self, points, values, corners: list | None = None) -> np.ndarray:
         """Deposit values (N, C) at points onto the mesh -> array (nx, ny, C) of mass per pixel."""
@@ -100,13 +87,3 @@ class Mesh:
         """F(y) = sum_i w_i G_sigma(y - x_i) for all query points, shape (N_q, C)."""
         image = self.blur(self.splat(source_points, weights), sigma)
         return self.sample(image, query_points) / self.h ** 2
-
-
-def direct_kernel_sum(source_points, weights, query_points, sigma: float) -> np.ndarray:
-    """Exact O(N M) reference implementation of the Gaussian kernel sum (testing only)."""
-    squared_distance = ((query_points[:, None, :] - source_points[None, :, :]) ** 2).sum(-1)
-    kernel = np.exp(-squared_distance / (2 * sigma ** 2)) / (2 * np.pi * sigma ** 2)
-    weights = np.asarray(weights, float)
-    if weights.ndim == 1:
-        weights = weights[:, None]
-    return kernel @ weights

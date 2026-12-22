@@ -1,13 +1,13 @@
 """
 Seeded online NMF in PyTorch (mini-batch multiplicative updates with accumulated statistics).
 """
-from typing import Tuple
-
 import numpy as np
 import scipy.sparse as sp
 import torch
 
 from sklearn.decomposition._nmf import _initialize_nmf # type: ignore[import-not-found]
+
+from ..config import RepresentationConfig
 
 
 def _dense_batch(X, rows, device, dtype):
@@ -40,7 +40,7 @@ def _online_nmf(
     inner_iter: int = 20,
     forget_factor: float = 0.7,
     init_cells: int = 10_000,
-    seed: int = 42,
+    seed: int = RepresentationConfig.seed,
     device: str | None = None,
     dtype=torch.float32,
     eps: float = 1e-8

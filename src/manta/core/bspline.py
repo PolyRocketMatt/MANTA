@@ -33,17 +33,6 @@ def _cubic_weights_deriv(f: np.ndarray):
     return np.stack([d0, d1, d2, d3], axis=-1)
 
 
-def cubic_bspline(t: np.ndarray) -> np.ndarray:
-    """Centred cubic B-spline B3(t), support [-2, 2]."""
-    a = np.abs(np.asarray(t, float))
-    out = np.zeros_like(a)
-    m1 = a < 1
-    m2 = (a >= 1) & (a < 2)
-    out[m1] = 2.0 / 3.0 - a[m1] ** 2 + 0.5 * a[m1] ** 3
-    out[m2] = (2 - a[m2]) ** 3 / 6.0
-    return out
-
-
 class Lattice:
     """Regular lattice of cubic B-spline control points covering a 2D box."""
 
@@ -196,16 +185,6 @@ class Lattice:
         D = sp.csr_matrix((vals, (rows, cols)), shape=(r, self.P))
         centres = self.origin + self.h * np.asarray(centres, float)
         return D, centres
-
-    def membrane_stencils(self) -> sp.csr_matrix:
-        """First differences (membrane energy), divided by 1 (energy element h^2 / h^2)."""
-        nx, ny = self.shape
-        idx = np.arange(self.P).reshape(nx, ny)
-        a = np.concatenate([idx[:-1].ravel(), idx[:, :-1].ravel()])
-        b = np.concatenate([idx[1:].ravel(), idx[:, 1:].ravel()])
-        r = np.arange(len(a))
-        return sp.csr_matrix((np.r_[np.ones(len(a)), -np.ones(len(a))], (np.r_[r, r], np.r_[a, b])),
-                             shape=(len(a), self.P))
 
     def refined(self) -> "Lattice":
         """Lattice with half the spacing and the same origin (2n - 1 nodes per axis)."""

@@ -17,7 +17,7 @@ from ..registration.pairwise_non_rigid import _n_neighbours
 __all__ = ["rigid_trace", "density_level", "correspondences"]
 
 
-def rigid_trace(source, target, source_embedding, target_embedding, config: PairwiseConfig) -> list[dict[str, Any]]:
+def rigid_trace(source, target, source_embedding, target_embedding, config: PairwiseConfig | None = None) -> list[dict[str, Any]]:
     """
     Every pass of :func:`manta.align_rigid` with all its matches.
 
@@ -31,9 +31,10 @@ def rigid_trace(source, target, source_embedding, target_embedding, config: Pair
         centroids), ``similarity``, ``accepted`` (bool per match), ``residual`` (distance after the fit of the pass)
         and the cumulative transform ``R``, ``t``, ``s``.
     """
+    config = config or PairwiseConfig()
     R, t, s = np.eye(2), np.zeros(2), 1.0
     passes = []
-    for bin_size in sorted(config.scales, reverse=True):
+    for bin_size in _rigid._bin_sizes(source, target, config):
         before = _rigid._apply_transform(source, R, t, s)
         a = _rigid._aggregate(before, source_embedding, bin_size, config)
         b = _rigid._aggregate(target, target_embedding, bin_size, config)

@@ -6,16 +6,9 @@ same code runs on NumPy (reference) or PyTorch (CPU/GPU). L-BFGS iterations are 
 
 Performance
     Every objective evaluation splats the warped source cells onto a mesh, blurs the image, blurs the weighted
-    residual and samples its spatial gradient at the warped cells. With the NumPy backend these kernels run through
-    :class:`_MeshKernels`, which computes the bilinear corner weights once per evaluation (shared by the splat and
-    the gradient sample), splats all channels with one ``bincount`` per corner, samples both gradient components in
-    one gather and blurs all channels in one separable filter call. The arithmetic is unchanged, so results are
-    bit-for-bit identical to the generic path.
-
-    Optional approximate speed-ups (``PairwiseConfig`` fields; off when absent or None):
-    image_ftol, image_gtol  L-BFGS stopping tolerances (SciPy defaults otherwise): fewer evaluations per level
-    image_aggregate         merge source cells that fall into the same bin of ``image_aggregate`` x pixel size into
-                            one weighted particle: fewer particles at coarse blur widths
+    residual and samples its spatial gradient at the warped cells. With the NumPy backend these kernels are called on
+    :class:`~manta.core.mesh.Mesh` directly: the bilinear corner weights are computed once per evaluation (shared by
+    the splat and the gradient sample) and both gradient components are sampled in one gather.
 """
 from __future__ import annotations
 
@@ -23,24 +16,13 @@ import numpy as np
 import scipy.sparse as sp
 
 from scipy.linalg import cho_factor, solve_triangular
-from scipy.ndimage import binary_dilation, gaussian_filter1d
+from scipy.ndimage import binary_dilation
 from scipy.optimize import minimize
 
 from ..backend import get_backend, Backend
 from ..config import PairwiseConfig
 from ..core.bspline import Lattice
 from ..core.mesh import Mesh
-
-
-def _aggregate_cells(coords: np.ndarray, channels: np.ndarray, bin_size: float):
-    """Merge cells that share a square bin into one particle at their centroid carrying their summed channels."""
-    bins = np.floor((coords - coords.min(0)) / bin_size).astype(np.int64)
-    keys = bins[:, 0] * (int(bins[:, 1].max()) + 1) + bins[:, 1]
-    _, group, counts = np.unique(keys, return_inverse=True, return_counts=True)
-    n_groups = len(counts)
-    centroids = np.stack([np.bincount(group, coords[:, d], n_groups) for d in range(2)], 1) / counts[:, None]
-    summed = np.stack([np.bincount(group, channels[:, c], n_groups) for c in range(channels.shape[1])], 1)
-    return centroids, summed
 
 
 def _affine_jacobian(normalised_nodes: np.ndarray) -> np.ndarray:
@@ -60,7 +42,6 @@ def _gauss_newton_matrix(
     pixel_weights: np.ndarray,
     channel_weights: np.ndarray,
     sigma: float,
-    stride: int | None = None,
 ) -> np.ndarray:
     """
     Gauss-Newton approximation of the Hessian of the image data term (without the data weight), (2P, 2P).
@@ -70,11 +51,11 @@ def _gauss_newton_matrix(
     -(d_a I_c beta_j + I_c d_a beta_j). The basis functions live in source coordinates and are evaluated at the
     pull-back X(p) of every pixel; their spatial derivatives use the chain rule through dX/dp. Summing the channels
     first leaves four pixel-diagonal weights, so the cost does not grow with the number of channels. Pixels are
-    sub-sampled with ``stride`` (default: about one sample per blur width), which is ample for the smooth integrands.
+    sub-sampled to about one sample per blur width, which is ample for the smooth integrands.
 
     Rows / columns are ordered like the flattened (P, 2) field (x / y interleaved).
     """
-    stride = stride or max(1, int(round(sigma / mesh.h)))
+    stride = max(1, int(round(sigma / mesh.h)))
     image = source_image[::stride, ::stride]
     weights = (pixel_weights[::stride, ::stride] * channel_weights) * stride ** 2
     gradient = [np.gradient(source_image, mesh.h, axis=a)[::stride, ::stride] for a in (0, 1)]
@@ -227,11 +208,8 @@ def _image_stage(
     mesh = Mesh.covering([source_coords + lattice.basis(source_coords) @ theta, target_coords], 
                          pixel_size, 4 * sigma)
 
-    # Particles: the source cells, or (optionally) cells merged per bin with summed channels
+    # Particles: the source cells
     particle_coords, particle_channels = source_coords, np.asarray(source_channels, float)
-    aggregate = getattr(cfg, "image_aggregate", None)
-    if aggregate:
-        particle_coords, particle_channels = _aggregate_cells(source_coords, particle_channels, aggregate * pixel_size)
     basis = lattice.basis(particle_coords)
     channel_weights_b = bk.asarray(channel_weights)
     particle_channels_b = bk.asarray(particle_channels)
@@ -278,12 +256,7 @@ def _image_stage(
         pixel_weights = pixel_weights * overlap
     noise_var = max(float(bk.sum((channel_weights_b * (current_image - target_image) ** 2)[occupied]) / n_occupied_values), 1e-12)
 
-    # L-BFGS options: optional stopping tolerances, SciPy defaults otherwise
     options = dict(maxiter=cfg.image_max_iter)
-    for field_name, option in (("image_ftol", "ftol"), ("image_gtol", "gtol")):
-        value = getattr(cfg, field_name, None)
-        if value is not None:
-            options[option] = value
 
     # Outer loop: L-BFGS for the field, then update of the noise variance and the robust weights
     history = []
@@ -327,7 +300,7 @@ def _image_stage(
             # Prior term and total
             prior_offset = theta_p if prior_center is None else theta_p - prior_center
             prior_term = prior_precision @ prior_offset
-            objective = data_weight * data_energy + 0.5 * float((theta_p * prior_term).sum())
+            objective = data_weight * data_energy + 0.5 * float((prior_offset * prior_term).sum())
             gradient = _to_grad(
                 data_weight * bk.to_numpy(bk.spmm_T(basis, gradient_warped)) + prior_term, normalised_nodes, affine
             )
@@ -339,7 +312,7 @@ def _image_stage(
                 objective_and_gradient, params, mesh, lattice, warp, density_image, particle_coords,
                 particle_channels, particle_channels_b, theta_start, normalised_nodes, n_control, affine,
                 bk.to_numpy(pixel_weights), np.asarray(channel_weights, float), data_weight, prior_precision, sigma,
-                cfg, options, bk, whitening if reuse else None,
+                options, bk, whitening if reuse else None,
             )
         else:
             result = minimize(objective_and_gradient, params, jac=True, method="L-BFGS-B", options=options)
@@ -369,14 +342,12 @@ def _image_stage(
                  min_weight=float(pixel_weights.min()))
         )
 
-    # Data term with frozen robust weights and noise variance, evaluated on the individual source cells
+    # Data term with frozen robust weights and noise variance
     final_weights, final_noise_var = pixel_weights, noise_var
-    source_channels_np = np.asarray(source_channels, float)
-    source_channels_b = bk.asarray(source_channels_np)
 
     def energy(warped_source):
         warped = bk.asarray(warped_source) if not use_kernels else np.asarray(warped_source, float)
-        residual = density_image(warped, source_channels_np, source_channels_b) - target_image
+        residual = density_image(warped, particle_channels, particle_channels_b) - target_image
         return 0.5 * float(bk.sum(final_weights * channel_weights_b * residual ** 2)) / (  # type: ignore
             final_noise_var * pixels_per_noise_sample
         )
@@ -394,7 +365,6 @@ def _image_stage(
     return _to_theta(params, theta_start, normalised_nodes, n_control, affine), info
 
 
-# TODO - I DO NOT UNDERSTAND THE NEXT TWO FUNCTIONS
 def _preconditioned_minimize(
     objective_and_gradient, 
     params, 
@@ -414,23 +384,29 @@ def _preconditioned_minimize(
     data_weight, 
     prior_precision, 
     sigma, 
-    cfg, 
     options, 
     bk,
     whitening=None
 ):
     """
-    L-BFGS in whitened coordinates (toggle ``image_precondition``).
+    Minimise the image objective with L-BFGS preconditioned by an approximate Hessian (``image_precondition``).
 
-    The preconditioner is the Gauss-Newton matrix of the data term at the current field plus the prior precision;
-    with ``image_newton_tol`` the iterations stop once 0.5 |grad_phi|^2, the predicted remaining decrease of the
-    negative log posterior (nats), falls below the tolerance. With ``image_precondition="level"`` the factor of the
-    first alternation is re-used by the later ones. Returns (params, SciPy result, whitening).
+    1. Approximate the Hessian at ``params`` by A = ``data_weight`` x (Gauss-Newton matrix of the data term) + prior
+       precision. In affine mode A is projected onto the 6 affine parameters, J^T A J.
+    2. Factorise A = L L^T and minimise over phi, where params = start + L^-T phi (:class:`_Whitening`). The Hessian
+       with respect to phi is L^-1 (Hessian) L^-T, close to the identity, so L-BFGS needs far fewer iterations. Only
+       the search path changes: the minimised function and its stationary points stay the same.
+
+    The Gauss-Newton matrix needs the source image and its pull-back, the source position that is warped onto every
+    pixel, estimated as the blurred mean of the source positions of the cells around the pixel. If ``whitening`` of an
+    earlier call is given, its factor L is re-used and only the start moves (``image_precondition="level"``).
+
+    Returns (params, SciPy result, whitening).
     """
     if whitening is not None:
-        # Re-use the factor of the previous alternation (toggle image_precondition="level"), moved to the new start
+        # Re-use the factor of the previous alternation (image_precondition="level"), moved to the new start
         whitening.start = np.asarray(params, float).copy()
-        return _run_whitened(objective_and_gradient, whitening, params, cfg, options)
+        return _run_whitened(objective_and_gradient, whitening, params, options)
 
     # Current density image and pull-back (source position) of every pixel
     theta_now = _to_theta(params, theta_start, normalised_nodes, n_control, affine)
@@ -442,35 +418,27 @@ def _preconditioned_minimize(
 
     # Preconditioner in the optimiser parameters
     matrix = data_weight * _gauss_newton_matrix(mesh, lattice, source_image, pullback, pixel_weights,
-                                                channel_weights, sigma, getattr(cfg, "image_hessian_stride", None))
+                                                channel_weights, sigma)
     matrix = matrix + sp.kron(prior_precision, sp.eye(2)).toarray()
     if affine:
         jacobian = _affine_jacobian(normalised_nodes)
         matrix = jacobian.T @ matrix @ jacobian
     whitening = _Whitening(matrix, params)
-    return _run_whitened(objective_and_gradient, whitening, params, cfg, options)
+    return _run_whitened(objective_and_gradient, whitening, params, options)
 
 
-def _run_whitened(objective_and_gradient, whitening, params, cfg, options):
-    """L-BFGS over the whitened variables; returns (params, SciPy result, whitening)."""
-    # Whitened objective and the optional stopping rule on the predicted decrease
-    newton_tol = getattr(cfg, "image_newton_tol", None)
-    last = {}
+def _run_whitened(objective_and_gradient, whitening, params, options):
+    """
+    L-BFGS over phi, starting at phi = 0, that is at ``params`` (= ``whitening.start``).
 
+    Every evaluation maps phi to the parameters and the gradient back to phi with the chain rule, L^-1 gradient.
+    Returns (params, SciPy result, whitening).
+    """
     def whitened(phi):
         value, gradient = objective_and_gradient(whitening.to_params(phi))
-        gradient_phi = whitening.to_phi_gradient(gradient)
-        last["phi"], last["gradient"] = phi.copy(), gradient_phi
-        return value, gradient_phi
+        return value, whitening.to_phi_gradient(gradient)
 
-    def stop_when_converged(intermediate_result):
-        if newton_tol is None or "phi" not in last or not np.array_equal(intermediate_result.x, last["phi"]):
-            return
-        if 0.5 * float(last["gradient"] @ last["gradient"]) < newton_tol:
-            raise StopIteration
-
-    result = minimize(whitened, np.zeros(len(params)), jac=True, method="L-BFGS-B", options=options,
-                      callback=stop_when_converged)
+    result = minimize(whitened, np.zeros(len(params)), jac=True, method="L-BFGS-B", options=options)
     return whitening.to_params(result.x), result, whitening
 
 

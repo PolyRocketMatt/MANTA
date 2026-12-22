@@ -17,11 +17,6 @@ def _jsd(P, Q, axis=-1):
         return 0.5 * kl(P) + 0.5 * kl(Q)
 
 
-def _nn(points, queries, k=1):
-    d, i = cKDTree(points).query(queries, k)
-    return d, i
-
-
 def _spacing(points):
     d, _ = cKDTree(points).query(points, 2)
     return float(np.median(d[:, 1]))

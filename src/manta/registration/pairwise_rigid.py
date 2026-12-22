@@ -9,7 +9,6 @@ from tqdm import tqdm
 
 from .result import RigidAlignment
 from ..config import PairwiseConfig
-from ..data import Slice
 from ..utils import check_random_state
 
 
@@ -21,6 +20,19 @@ def _apply_transform(
 ) -> np.ndarray:
     pts = np.asarray(coords, dtype=float)
     return (s * (R @ pts.T)).T + t
+
+
+def _bin_sizes(source: np.ndarray, target: np.ndarray, cfg: PairwiseConfig) -> list[float]:
+    """
+    Bin sizes of the rigid passes, coarse to fine: ``cfg.scales``, or 1/4, 1/8 and 1/16 of the tissue extent.
+
+    The extent is the larger bounding-box side of the two sections, each measured on its own because the sections
+    can be far apart before the alignment.
+    """
+    if cfg.scales is not None:
+        return sorted(cfg.scales, reverse=True)
+    extent = max(float(np.ptp(points, axis=0).max()) for points in (source, target))
+    return [extent / 4, extent / 8, extent / 16]
 
 
 def _voxelize(
@@ -68,6 +80,10 @@ def _match_voxels(
     target_X: np.ndarray,
     cfg: PairwiseConfig
 ) -> tuple[np.ndarray,...]:
+    # No voxel with enough cells in one of the sections
+    if len(source_X) == 0 or len(target_X) == 0:
+        return np.empty(0, int), np.empty(0, int), np.empty(0)
+
     # Normalize expression for easy comparison
     src_X = source_X / (np.linalg.norm(source_X, axis=1, keepdims=True) + 1e-12)
     tgt_X = target_X / (np.linalg.norm(target_X, axis=1, keepdims=True) + 1e-12)
@@ -160,16 +176,11 @@ def _ransac(
             f"need >= {min_samples} correspondences, got {N}"
         )
 
-    threshold = None
     if cfg.ransac_threshold is None:
         spread = np.linalg.norm(target - target.mean(axis=0), axis=1)
         threshold = 0.1 * float(np.median(spread)) if np.median(spread) > 0 else 1.0
     else:
-        threshold = cfg.fold_threshold * bin_size
-    if threshold is None:
-        raise ValueError(
-            f"threshold can not be None"
-        )
+        threshold = cfg.ransac_threshold * bin_size
 
     w_full = np.ones(N) if weights is None else np.asarray(weights, dtype=float)
     best_inliers = None
@@ -225,9 +236,10 @@ def align_rigid(
     target: np.ndarray,
     source_embedding: np.ndarray,
     target_embedding: np.ndarray,
-    cfg: PairwiseConfig,
+    cfg: PairwiseConfig | None = None,
     verbose: bool = True
 ) -> RigidAlignment:
+    cfg = cfg or PairwiseConfig()
     d: int = int(np.asarray(source.shape[1]))
     R_total = np.eye(d)
     t_total = np.zeros(d)
@@ -236,7 +248,7 @@ def align_rigid(
     history: list[dict[str, Any]] = []
     last_inlier_pair = None
 
-    for bin_size in tqdm(sorted(cfg.scales, reverse=True), desc="Rigid alignment", disable=not verbose):
+    for bin_size in tqdm(_bin_sizes(source, target, cfg), desc="Rigid alignment", disable=not verbose):
         # Apply current transform
         src_transformed = _apply_transform(source.copy(), R_total, t_total, s_total)
 

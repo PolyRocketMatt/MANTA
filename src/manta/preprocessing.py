@@ -10,11 +10,12 @@ from sklearn.decomposition import NMF
 from sklearn.utils.extmath import randomized_svd
 from tqdm import tqdm
 
+from .config import RepresentationConfig
 from .data import Slice
 from .gpu._online_nmf import _online_nmf
 
 
-def _normalize_log1p(X, target_sum: float = 1e4) -> np.ndarray:
+def _normalize_log1p(X, target_sum: float = RepresentationConfig.target_sum) -> np.ndarray:
     """Library-size normalization followed by log1p (dense) output."""
     X = X.toarray() if sp.issparse(X) else np.asarray(X, float)
     lib_size = X.sum(axis=1, keepdims=True)
@@ -38,7 +39,7 @@ def _normalize_log1p_sparse(
 def _nnls_project(
     E: np.ndarray | sp.spmatrix,
     H: np.ndarray,
-    n_iter: int = 200,
+    n_iter: int = RepresentationConfig.nnls_iter,
 ) -> np.ndarray:
     """
     Non-negative loadings W >= 0 minimising ||E - WH||_F^2 for a fixed dictionary H (Lee and Seung updates).
@@ -61,8 +62,8 @@ class JointRepresentation:
     pca_scale: np.ndarray               
     nmf_dictionary: np.ndarray          # (d_nmf, G)
     nmf_scale: np.ndarray
-    normalized_input: bool = True
-    target_sum: float = 1e4
+    normalized_input: bool = RepresentationConfig.normalized_input
+    target_sum: float = RepresentationConfig.target_sum
 
     def _prep(self, X):
         E = np.asarray(X.toarray() if sp.issparse(X) else X, float)
@@ -103,9 +104,9 @@ class JointRepresentation:
     def transform(
         self,
         X,
-        chunk_size: int = 100_000,
-        dtype=np.float64,
-        nnls_iter: int = 200,
+        chunk_size: int = RepresentationConfig.chunk_size,
+        dtype=RepresentationConfig.dtype,
+        nnls_iter: int = RepresentationConfig.nnls_iter,
         verbose: bool = True,
         desc: str = "Embedding cells"
     ) -> tuple[np.ndarray, np.ndarray]:
@@ -149,21 +150,21 @@ def center(slices: list[Slice], verbose: bool = True) -> None:
 
 def fit_joint_representation(
     slices: list[Slice],
-    n_pcs: int = 30,
-    n_nmf: int = 12,
-    max_fit_cells: int = 50_000,
-    normalized_input: bool = False,
-    target_sum: float = 1e4,
-    seed: int = 0,
+    n_pcs: int = RepresentationConfig.n_pcs,
+    n_nmf: int = RepresentationConfig.n_nmf,
+    max_fit_cells: int = RepresentationConfig.max_fit_cells,
+    normalized_input: bool = RepresentationConfig.normalized_input,
+    target_sum: float = RepresentationConfig.target_sum,
+    seed: int = RepresentationConfig.seed,
 
     # Additional parameters for efficiency
-    nmf_solver: Literal["sklearn", "online"] = "sklearn",
-    nmf_kwargs: dict | None = None,
-    nmf_max_iter: int = 400,
-    nmf_tolerance: float = 1e-4,
-    chunk_size: int = 100_000,
-    dtype=np.float64,
-    nnls_iter: int = 200,
+    nmf_solver: Literal["sklearn", "online"] = RepresentationConfig.nmf_solver,
+    nmf_kwargs: dict | None = RepresentationConfig.nmf_kwargs,
+    nmf_max_iter: int = RepresentationConfig.nmf_max_iter,
+    nmf_tolerance: float = RepresentationConfig.nmf_tolerance,
+    chunk_size: int = RepresentationConfig.chunk_size,
+    dtype=RepresentationConfig.dtype,
+    nnls_iter: int = RepresentationConfig.nnls_iter,
     verbose: bool = True
 ) -> tuple[JointRepresentation, list]:
     """
@@ -194,7 +195,7 @@ def fit_joint_representation(
     # Proportional subsample of every section for fitting
     frac = min(1.0, max_fit_cells / total)
     parts = []
-    for s in tqdm(slices, desc="Subsampling sections"):
+    for s in tqdm(slices, desc="Subsampling sections", disable=not verbose):
         n_take = max(1, int(round(frac * s.n_cells)))
         idx = rng.choice(s.n_cells, n_take, replace=False)
         
@@ -215,7 +216,7 @@ def fit_joint_representation(
     # PCA
     Z = np.clip((E - mean) / sd, -10, 10)
     n_pcs = int(min(n_pcs, Z.shape[-1] - 1, Z.shape[0] - 1))
-    log(f"  Performing PCA (randomised SVD)")
+    log("  Performing PCA (randomised SVD)")
     U, S, Vt = randomized_svd(Z, n_components=n_pcs, random_state=seed)
 
     # sign convention - largest absolute loading positive (deterministic output)
@@ -239,9 +240,8 @@ def fit_joint_representation(
     # Representation and embedding of every slice
     model = JointRepresentation(mean, sd, Vt, S / np.sqrt(len(Z)), H, scale, normalized_input, target_sum)
     embeddings = [
-        model.transform(s.X, chunk_size=chunk_size, dtype=dtype, nnls_iter=nnls_iter, verbose=verbose,
-                        desc=f"Embedding slice {k+1}/{len(slices)}")
-        for k, s in enumerate(tqdm(slices, desc="Embedding slices", disable=not verbose))
+        model.transform(s.X, chunk_size=chunk_size, dtype=dtype, nnls_iter=nnls_iter, verbose=False)
+        for s in tqdm(slices, desc="Embedding slices", disable=not verbose)
     ]
     
     return model, embeddings

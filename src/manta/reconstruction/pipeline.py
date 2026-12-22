@@ -6,7 +6,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ..backend import get_backend
+from tqdm import tqdm
+
 from ..config import RepresentationConfig, DomainConfig, PairwiseConfig, StackConfig, config_to_dict
 from ..core.bspline import Lattice
 from ..core.graph import median_spacing
@@ -14,9 +15,9 @@ from ..metrics.stack_metrics import correction_smoothness, loso_divergence
 from ..data import Slice
 from ..domains import DomainModel
 from ..preprocessing import JointRepresentation, center, fit_joint_representation
-from ..registration import RigidAlignment, NonRigidAlignment, align_rigid, align_non_rigid
+from ..registration import align_rigid, align_non_rigid
 
-from .reconcile import reconcile_pairs, align_bidirectional
+from .reconcile import _common_frame, _pair_list, align_bidirectional, reconcile_pairs
 from .stack import StackResult, assemble, chain_alignment
 
 __all__ = ["Reconstruction", "reconstruct"]
@@ -88,23 +89,16 @@ class Reconstruction:
         return rows
 
 
-def _common_frame(slices, pair_config: PairwiseConfig):
-    pts = np.concatenate([s.coords for s in slices], 0)
-    lo, hi = pts.min(0), pts.max(0)
-    E = float((hi - lo).max())
-    lat = Lattice.from_bounds(lo - 0.05 * E, hi + 0.05 * E, pair_config.lattice_start * E)
-    return lat, E
-
-
 def prepare(
     slices: list[Slice], 
     representation_config: RepresentationConfig,
-    domain_config: DomainConfig
+    domain_config: DomainConfig,
+    verbose: bool = True
 ) -> tuple:
     """Centering, joint representation and shared domains."""
-    center(slices)
-    rep, emb = fit_joint_representation(slices, **(config_to_dict(representation_config)))
-    dm = DomainModel(**(config_to_dict(domain_config))).fit(slices, emb)
+    center(slices, verbose=verbose)
+    rep, emb = fit_joint_representation(slices, **(config_to_dict(representation_config)), verbose=verbose)
+    dm = DomainModel(**(config_to_dict(domain_config))).fit(slices, emb, verbose=verbose)
     return rep, emb, dm
 
 
@@ -117,7 +111,7 @@ def reconstruct(
     pair_config: PairwiseConfig | None = None,
     stack_config: StackConfig | None = None,
     refine_domains: bool = True,
-    verbose: bool = False,
+    verbose: bool = True,
     backend=None,
     bidirectional: bool = False,
     reconciliation_mode: str = "consensus",
@@ -164,7 +158,7 @@ def reconstruct(
         raise ValueError("sections must be ordered with strictly increasing z (sort the slices by z first)")
 
     # Representation and shared domains
-    representation, embeddings, domains = prepare(slices, r_cfg, d_cfg)
+    representation, embeddings, domains = prepare(slices, r_cfg, d_cfg, verbose)
     t_prepared = time.time()
     memberships = [domains.membership(level) for level in domains.levels]
     posteriors = [domains.posteriors(k) for k in range(n_sections)]
@@ -175,29 +169,20 @@ def reconstruct(
 
     def run_pairs(coords, pair_embeddings):
         """Pairwise registrations (one or both directions) -> (constraints, registrations, lattice, extent)."""
-        frame = [Slice(coords=c, X=s.X, z=s.z) for c, s in zip(coords, slices)]
-        lattice, extent = _common_frame(frame, cfg)
+        lattice, extent = _common_frame(coords, cfg)
         if bidirectional:
             forward, backward = align_bidirectional(coords, concatenated_embeddings, posteriors, domains.prior(), 
                                                     memberships, skip, cfg, backend, n_jobs, verbose)
             return reconcile_pairs(forward, backward, reconciliation_mode), dict(forward=forward, backward=backward), lattice, extent # type: ignore
         pairs = {}
-        for k in range(n_sections):
-            for step in range(1, skip + 2):
-                l = k + step
-                if l >= n_sections:
-                    break
+        for k, l in tqdm(_pair_list(n_sections, skip, "forward"), desc="Registering pairs", disable=not verbose):
+            # Rigid Alignment
+            rigid_alignment = align_rigid(coords[k], coords[l], pair_embeddings[k], pair_embeddings[l], cfg, verbose=False)
 
-                # Rigid Alignment
-                rigid_alignment = align_rigid(coords[k], coords[l], pair_embeddings[k], pair_embeddings[l], cfg)
-
-                # Non-Rigid Alignment
-                pairs[(k, l)] = align_non_rigid(rigid_alignment.source_transformed, coords[l], posteriors[k], posteriors[l], 
-                                                domains.prior(), memberships, cfg, lattice=lattice, extent=extent, # type: ignore
-                                                transform=None, spacing=spacing, backend=backend)
-                if verbose:
-                    p = pairs[(k, l)]
-                    print(f"Pair {k}->{l}: score {p.score:.2f} sigma {np.sqrt(p.sigma2):.1f} w {p.w:.3f}")
+            # Non-Rigid Alignment
+            pairs[(k, l)] = align_non_rigid(rigid_alignment.source_transformed, coords[l], posteriors[k], posteriors[l], 
+                                            domains.prior(), memberships, cfg, lattice=lattice, extent=extent, # type: ignore
+                                            transform=None, spacing=spacing, backend=backend, verbose=False)
         return pairs, None, lattice, extent
 
     # Align pairs
@@ -234,9 +219,8 @@ def reconstruct(
 
     # 3D domain refinement
     if refine_domains:
-        rec.refined_posteriors = domains.refine_3d([rec.xyz(k) for k in range(n_sections)])
+        rec.refined_posteriors = domains.refine_3d([rec.xyz(k) for k in range(n_sections)], verbose=verbose)
     rec.timings = dict(prepare=t_prepared - t_start, pairs=t_pairs - t_prepared, assemble=t_assembled - t_pairs,
                        total=time.time() - t_start)
-    
-    # WE ARE DONE HERE =)
+
     return rec

@@ -10,7 +10,7 @@ from scipy.spatial import cKDTree  # type: ignore[import-not-found]
 from ..core.graph import median_spacing
 from ._cells import cell_points
 from ._figure import plot_function
-from ._marks import Arrows, Axis, Bars, ColorScale, Line, Panel, Points, Raster, Rule
+from ._marks import Arrows, Axis, ColorScale, Line, Panel, Points, Raster, Rule
 from ._theme import get_theme
 
 

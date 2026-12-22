@@ -5,11 +5,10 @@ import scipy.sparse as sp
 
 from scipy.cluster.hierarchy import fcluster, linkage
 from scipy.special import logsumexp
-from scipy.spatial import cKDTree   # type: ignore[import-not-found]
 from sklearn.mixture import GaussianMixture
 
+from .config import DomainConfig
 from .core.graph import diffuse, knn_graph, random_walk
-from .data import Slice
 
 
 def _standardise_blocks(blocks_per_slice: list[list[np.ndarray]]) -> list[np.ndarray]:
@@ -31,7 +30,7 @@ def potts_mean_field(
     log_prior: np.ndarray,
     transition: sp.csr_matrix,
     beta: float,
-    n_iter: int = 5,
+    n_iter: int = DomainConfig.n_iter,
     damping: float = 0.5,
     initial: np.ndarray | None = None,
 ) -> np.ndarray:
@@ -102,16 +101,16 @@ class DomainModel:
 
     def __init__(
         self,
-        n_domains: int = 16,
-        levels=(4, 8),
-        beta: float = 1.0,
-        n_iter: int = 5,
-        n_features: int = 20,
-        n_diffusion: int = 2,
-        k_graph: int = 10,
-        max_fit_cells: int = 50_000,
-        seed: int = 0,
-        balanced: bool = False,
+        n_domains: int = DomainConfig.n_domains,
+        levels=DomainConfig.levels,
+        beta: float = DomainConfig.beta,
+        n_iter: int = DomainConfig.n_iter,
+        n_features: int = DomainConfig.n_features,
+        n_diffusion: int = DomainConfig.n_diffusion,
+        k_graph: int = DomainConfig.k_graph,
+        max_fit_cells: int = DomainConfig.max_fit_cells,
+        seed: int = DomainConfig.seed,
+        balanced: bool = DomainConfig.balanced,
     ):
         self.K = int(n_domains)
         self.levels = sorted(set([int(level) for level in levels if level < n_domains] + [self.K]))
@@ -146,8 +145,10 @@ class DomainModel:
         return (-0.5 * (np.log(2 * np.pi * variances).sum(1))[None, :]  # type: ignore
                 - 0.5 * (((features[:, None, :] - means[None]) ** 2) / variances[None]).sum(-1)) # type: ignore
 
-    def fit(self, slices, embeddings, graphs=None) -> "DomainModel":
+    def fit(self, slices, embeddings, graphs=None, verbose: bool = True) -> "DomainModel":
         """Fit the pooled mixture, smooth the posteriors and build the hierarchy."""
+        if verbose:
+            print(f"  Fitting {self.K} domains")
         rng = np.random.default_rng(self.seed)
         features = self.features(slices, embeddings, graphs)
 
@@ -197,11 +198,13 @@ class DomainModel:
         return self.posteriors(k, level).argmax(1)
 
     def refine_3d(self, coords3d: list[np.ndarray], k: int = 12, beta: float | None = None,
-                  n_iter: int | None = None) -> list[np.ndarray]:
+                  n_iter: int | None = None, verbose: bool = True) -> list[np.ndarray]:
         """Re-smooth the posteriors with a Potts prior on a 3D neighbourhood graph of the aligned stack (cells of
         adjacent sections become neighbours). Returns the refined posteriors per section."""
         beta = self.beta if beta is None else beta
         n_iter = self.n_iter if n_iter is None else n_iter
+        if verbose:
+            print("  Refining domains on the aligned stack")
         sizes = [len(c) for c in coords3d]
         transition = random_walk(knn_graph(np.concatenate(coords3d, 0), k, edge_alpha=4.0))
         refined = potts_mean_field(np.concatenate(self.loglik_, 0), np.log(self.gmm.weights_ + 1e-12), transition, # type: ignore

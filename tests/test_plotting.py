@@ -34,7 +34,7 @@ def pair():
     slices[0].coords = slices[0].coords @ np.array([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]]).T + [120, -60]
     model, embeddings = manta.fit_joint_representation(slices, n_pcs=5, n_nmf=3, nmf_solver="sklearn", verbose=False)
     domains = manta.DomainModel(n_domains=6, levels=(2, 3), n_features=8, seed=0).fit(slices, embeddings)
-    config = manta.PairwiseConfig(scales=(800.0, 400.0), min_bin_points=5, point_max_iter=4, max_control_points=200, fold_threshold=0.4)
+    config = manta.PairwiseConfig(scales=(800.0, 400.0), min_bin_points=5, point_max_iter=4, max_control_points=200, ransac_threshold=0.4)
     features = [np.concatenate(e, 1) for e in embeddings]
     rigid = manta.align_rigid(slices[0].coords, slices[1].coords, *features, config, verbose=False)
     snapshots = []
