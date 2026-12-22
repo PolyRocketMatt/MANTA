@@ -1,323 +1,284 @@
-"""Visualisation of 3D reconstructions."""
+"""Three-dimensional reconstructions: sections in space, artefact and anatomy, pair weights and consistency."""
+from __future__ import annotations
+
 import io
 
-from typing import Optional, Sequence
+from pathlib import Path
+from typing import Mapping, Sequence
 
 import matplotlib.pyplot as plt
 import numpy as np
 
-from matplotlib.axes import Axes
-from PIL import Image
+from ._cells import value_map
+from ._figure import Figure, plot_function
+from ._marks import Axis, Band, Bars, ColorScale, Line, Panel, Points3D, Raster, Rule
+from ._theme import domain_colors, get_theme
+from .displacement import _field_scale, displacement_grid, plot_displacement_quiver
+from .domains import plot_domains
 
-from ._style import _get_ax, domain_palette
 
-__all__ = ["plot_stack_3d", "plot_section_errors", "plot_pair_weights", "plot_trajectories"]
+__all__ = ["plot_stack_3d", "animate_stack", "plot_section_errors", "plot_pair_weights", "plot_trajectories", "plot_stack_fields", "plot_stack_traces",
+           "plot_anatomy_precision", "plot_stack_sd"]
+
+MARKERS = ("o", "s", "^", "D")
 
 
-def plot_stack_3d(
-    coords_per_section: list[np.ndarray], 
-    z: np.ndarray, 
-    labels: list[np.ndarray] | None = None, 
-    ax: Optional[Axes] = None,
-    n_domains: int | None = None,
-    per_section: int | None = 300, 
-    s: float = 1.2, 
-    elev: float = 18, 
-    azim: float = -62,
-    z_exaggeration: float = 1.0,
-    title: str | None = None, 
-    seed: int = 0, 
-    keep=None
-) -> Axes:
+def _pick(rng, coords, labels, per_section, keep):
+    index = np.arange(len(coords))
+    if keep is not None and labels is not None:
+        index = index[np.isin(labels, keep)]
+    if per_section is not None and len(index) > per_section:
+        index = np.sort(rng.choice(index, per_section, replace=False))
+    return index
+
+
+@plot_function
+def plot_stack_3d(coords_per_section, z, labels=None, n_domains: int | None = None, per_section: int | None = 3000, s: float | None = None,
+                  elev: float = 18, azim: float = -62, z_exaggeration: float = 1.0, title: str | None = None, seed: int = 0, keep=None, model=None) -> Panel:
     """
-    3D scatter of a stack of sections (x, z, y axes, z = cutting axis).
+    Stack of sections in three dimensions; the cutting axis z points to the back.
 
     Parameters
     ----------
-    coords_per_section : list of (N_k, 2) arrays
-        e.g. ``[rec.aligned(k) for k in range(K)]`` or the raw section coordinates.
-    z : array (K,)
+    coords_per_section : list of (N_k, 2) arrays, e.g. ``[rec.aligned(k) for k in range(K)]``
+    z : (K,) section positions
     labels : list of (N_k,) int arrays, optional
         Colour by domain.
     per_section : int, optional
-        Random cells per section to draw.
+        Random cells drawn per section.
+    s : float, optional
+        Marker area in points^2.
+    z_exaggeration : float
+        Stretch of the cutting axis.
     keep : list of int, optional
-        Only draw cells whose label is in ``keep`` (e.g. internal structures).
+        Only draw these domains, for example an internal structure.
+    model : DomainModel, optional
+        Domain colours from the merge tree.
     """
-    if ax is None:
-        fig = plt.figure(figsize=(6, 5.5))
-        ax = fig.add_subplot(111, projection="3d")
-    rng = np.random.default_rng(seed)
-    P, C = [], []
+    rng, z = np.random.default_rng(seed), np.asarray(z, float)
+    points, groups = [], []
     for k, xy in enumerate(coords_per_section):
-        lab = None if labels is None else np.asarray(labels[k])
-        idx = np.arange(len(xy))
-        if keep is not None and lab is not None:
-            idx = idx[np.isin(lab, keep)]
-        elif per_section is not None and len(idx) > per_section:
-            idx = np.sort(rng.choice(idx, per_section, replace=False))
-        P.append(np.c_[xy[idx], np.full(len(idx), z[k])])
-        C.append(lab[idx] if lab is not None else np.zeros(len(idx), int))
-    P, C = np.concatenate(P), np.concatenate(C)
-    K = int(n_domains or C.max() + 1)
-    ax.scatter(P[:, 0], P[:, 2], P[:, 1], c=C, cmap=domain_palette(K), vmin=-0.5, vmax=K - 0.5, s=s, # type: ignore
-               depthshade=False)
-    ax.view_init(elev, azim) # type: ignore
-    ax.set_xlabel("x"); ax.set_ylabel("z (cutting axis)"); ax.set_zlabel("y") # type: ignore
-    if title:
-        ax.set_title(title)
-
-    ax.set_box_aspect((
-        np.ptp(P[:, 0]),
-        np.ptp(P[:, 2]) * z_exaggeration,
-        np.ptp(P[:, 1]),
-    )) # type: ignore
-    return ax
+        xy, own = np.asarray(xy, float), None if labels is None else np.asarray(labels[k])
+        index = _pick(rng, xy, own, per_section, keep)
+        points.append(np.c_[xy[index], np.full(len(index), z[k])])
+        groups.append(np.zeros(len(index), int) if own is None else own[index])
+    P, G = np.concatenate(points), np.concatenate(groups)
+    order = rng.permutation(len(P))
+    P, G = P[order], G[order]
+    if labels is None:
+        color = get_theme().primary
+    else:
+        count = int(n_domains or G.max() + 1)
+        color = np.array(domain_colors(count, model, count if model is not None else None))[G]
+    size = np.ptp(P, axis=0) if len(P) else np.ones(3)
+    return Panel([Points3D(P[:, 0], P[:, 2], P[:, 1], color, size=float(np.sqrt(s)) if s else 0.7)], kind="3d", title=title or "", aspect=0.8, view=(elev, azim),
+                 box=(size[0], max(size[2] * z_exaggeration, 1e-9), size[1]), x=Axis("x", ticks=()), y=Axis("z (µm)"), z=Axis("y", ticks=()), legend=None)
 
 
-def animate_stack(
-    coords_per_section: list[np.ndarray],
-    z: np.ndarray,
-    path: str,
-    labels: list[np.ndarray] | None = None,
-    n_domains: int | None = None,
-    mode: str = "build",
-    window: int = 2,
-    show_section: bool = True,
-    per_section: int | None = 300,
-    section_points: int | None = 5000,
-    s: float = 1.2,
-    s_current: float = 3.0,
-    context_alpha: float = 0.3,
-    elev: float = 18,
-    azim: float = -62,
-    azim_end: float | None = None,
-    z_exaggeration: float = 1.0,
-    frame_duration: float | Sequence[float] = 300,
-    hold_first: float = 0,
-    hold_last: float = 1000,
-    loop: int = 0,
-    reverse: bool = False,
-    bounce: bool = False,
-    dpi: int = 100,
-    figsize: tuple | None = None,
-    title: str | None = None,
-    seed: int = 0,
-    keep=None,
-) -> str:
+def animate_stack(coords_per_section, z, path: str | Path, labels=None, n_domains: int | None = None, mode: str = "build", window: int = 2,
+                  show_section: bool = True, per_section: int | None = 300, section_points: int | None = 5000, s: float = 1.2, s_current: float = 3.0,
+                  context_alpha: float = 0.3, elev: float = 18, azim: float = -62, azim_end: float | None = None, z_exaggeration: float = 1.0,
+                  frame_duration: float | Sequence[float] = 300, hold_first: float = 0, hold_last: float = 1000, loop: int = 0, reverse: bool = False,
+                  bounce: bool = False, dpi: int = 200, figsize: tuple | None = None, title: str | None = None, seed: int = 0, keep=None, model=None) -> str | Path:
     """
-    GIF that runs through a stack of sections, one frame per section.
+    GIF that runs through a stack, one frame per section: the stack in three dimensions and the current section next to it.
 
-    Every frame shows the stack in 3D (styled like :func:`plot_stack_3d`) with the current section highlighted
-    and, optionally, the current section in 2D next to it. Colours, axis limits and the view are fixed over all
-    frames so that the frames are comparable.
+    Colours, limits and the drawn cells are the same in all frames.
 
     Parameters
     ----------
-    coords_per_section : list of (N_k, 2) arrays
-        Sections in cutting order, e.g. ``[rec.aligned(k) for k in range(K)]``.
-    z : array (K,)
-        Section positions.
-    path : str
-        Output file (``.gif``).
-    labels : list of (N_k,) int arrays, optional
-        Colour by domain (one shared palette for all frames).
-    n_domains : int, optional
-        Number of colours (default: largest label + 1 over all sections).
+    coords_per_section, z, labels, n_domains, z_exaggeration, elev, azim, seed, keep, model : see :func:`plot_stack_3d`
+    path : output file (``.gif``)
     mode : {"build", "window", "all"}
-        Context shown in 3D: the sections up to the current one ("build"), the current one +- ``window``
-        ("window") or the whole stack ("all"). Context sections are drawn faded (``context_alpha``; 1 draws them
-        in full).
-    window : int
-        Half-width of the context in "window" mode.
-    show_section : bool
-        Add a 2D panel of the current section.
-    per_section : int, optional
-        Random cells per section in the 3D view.
-    section_points : int, optional
-        Random cells of the current section in the 2D panel (None: all).
-    s, s_current : float
-        Marker sizes of context cells and of the current section.
-    context_alpha : float
-        Opacity of the faded context sections.
-    elev, azim : float
-        View angles; with ``azim_end`` the azimuth turns linearly from ``azim`` to ``azim_end`` over the run.
-    z_exaggeration : float
-        Stretch of the cutting axis in the 3D box.
-    frame_duration : float or sequence of float
-        Display time per frame in ms; a sequence gives one value per section (in cutting order).
-    hold_first, hold_last : float
-        Extra display time (ms) of the first and last frame.
-    loop : int
-        Number of loops (0: forever).
-    reverse : bool
-        Run from the last section to the first.
-    bounce : bool
-        Run forward and back again (the turning frames are not repeated).
-    dpi, figsize : rendering resolution and figure size (default: (11, 5) with the 2D panel, else (6, 5.5)).
-    title : str, optional
-        Title prefix; the frame title adds the section index and z.
-    seed : int
-        Seed of the cell sub-sampling (the same cells are drawn in every frame).
-    keep : list of int, optional
-        Only draw cells whose label is in ``keep``.
-
-    Returns
-    -------
-    str
-        The output path.
+        Sections shown around the current one: all before it, the nearest ``window`` on both sides, or the whole stack.
+    show_section : add a panel with the current section.
+    per_section, section_points : random cells per section in the 3D view and in the panel of the current section.
+    s, s_current : marker area in points^2 of the context and of the current section.
+    context_alpha : opacity of the other sections.
+    azim_end : turn the view from ``azim`` to this angle during the run.
+    frame_duration : display time per frame in ms (one value, or one per section in cutting order).
+    hold_first, hold_last : additional time of the first and the last frame in ms.
+    loop : number of repetitions (0: forever).
+    reverse, bounce : run backwards; run forward and back.
+    dpi, figsize : resolution, and size in inches (its width sets the size of the frame).
+    title : prefix of the frame title.
     """
-    n_sections = len(coords_per_section)
-    z = np.asarray(z, float)
-    durations = np.broadcast_to(np.asarray(frame_duration, float), (n_sections,)).copy()
-    rng = np.random.default_rng(seed)
+    from PIL import Image
+    if mode not in ("build", "window", "all"):
+        raise ValueError("mode must be 'build', 'window' or 'all'")
+    n, z, rng = len(coords_per_section), np.asarray(z, float), np.random.default_rng(seed)
+    durations = np.broadcast_to(np.asarray(frame_duration, float), (n,))
+    coords = [np.asarray(c, float) for c in coords_per_section]
+    groups = [np.zeros(len(c), int) if labels is None else np.asarray(labels[k]) for k, c in enumerate(coords)]
+    stack_index = [_pick(rng, c, g if labels is not None else None, per_section, keep) for c, g in zip(coords, groups)]
+    plane_index = [_pick(rng, c, g if labels is not None else None, section_points, keep) for c, g in zip(coords, groups)]
+    count = int(n_domains or max(int(g.max()) for g in groups) + 1)
+    colors = np.array(domain_colors(count, model, count if model is not None else None)) if labels is not None else np.array([get_theme().primary])
+    everything = np.concatenate([c[i] for c, i in zip(coords, stack_index)])
+    low, high = everything.min(0), everything.max(0)
+    size = high - low
 
-    # Fixed cell subsets and colours for every section
-    context_points, context_labels, section_xy, section_labels = [], [], [], []
-    for k, xy in enumerate(coords_per_section):
-        xy = np.asarray(xy, float)
-        lab = np.zeros(len(xy), int) if labels is None else np.asarray(labels[k])
-        idx = np.arange(len(xy))
-        if keep is not None and labels is not None:
-            idx = idx[np.isin(lab, keep)]
-        sub = idx if per_section is None or len(idx) <= per_section else np.sort(rng.choice(idx, per_section, False))
-        context_points.append(np.c_[xy[sub], np.full(len(sub), z[k])])
-        context_labels.append(lab[sub])
-        full = idx if section_points is None or len(idx) <= section_points else \
-            np.sort(rng.choice(idx, section_points, False))
-        section_xy.append(xy[full])
-        section_labels.append(lab[full])
-    all_points = np.concatenate(context_points)
-    n_colours = int(n_domains or max(int(np.concatenate(context_labels).max()) + 1, 1))
-    colour_kwargs = dict(cmap=domain_palette(n_colours), vmin=-0.5, vmax=n_colours - 0.5)
-    lower, upper = all_points.min(0), all_points.max(0)
+    order = list(range(n))[::-1] if reverse else list(range(n))
+    if bounce and n > 2:
+        order += order[-2:0:-1]
+    times = [float(durations[k]) for k in order]
+    times[0] += hold_first
+    times[n - 1 if bounce else -1] += hold_last
+    angles = np.linspace(azim, azim if azim_end is None else azim_end, len(order))
 
-    # Frame order (and the matching durations)
-    order = list(range(n_sections))[::-1] if reverse else list(range(n_sections))
-    if bounce and n_sections > 2:
-        order = order + order[-2:0:-1]
-    frame_durations = [float(durations[k]) for k in order]
-    frame_durations[0] += hold_first
-    if not bounce:
-        frame_durations[-1] += hold_last
-    else:
-        frame_durations[n_sections - 1] += hold_last          # hold at the turning point
-    azimuths = np.linspace(azim, azim if azim_end is None else azim_end, len(order))
+    def points(sections, area, alpha):
+        xyz = np.concatenate([np.c_[coords[k][stack_index[k]], np.full(len(stack_index[k]), z[k])] for k in sections])
+        return Points3D(xyz[:, 0], xyz[:, 2], xyz[:, 1], colors[np.concatenate([groups[k][stack_index[k]] for k in sections])], size=float(np.sqrt(area)), alpha=alpha)
 
-    # Render every frame to an image
-    figsize = figsize or ((11, 5) if show_section else (6, 5.5))
     frames = []
-    for frame, current in enumerate(order):
-        fig = plt.figure(figsize=figsize)
-        ax3d = fig.add_subplot(1, 2 if show_section else 1, 1, projection="3d")
-
-        if mode == "build":
-            shown = [k for k in range(n_sections) if (k >= current if reverse else k <= current)]
-        elif mode == "window":
-            shown = [k for k in range(n_sections) if abs(k - current) <= window]
-        elif mode == "all":
-            shown = list(range(n_sections))
-        else:
-            raise ValueError("mode must be 'build', 'window' or 'all'")
-
+    for angle, current in zip(angles, order):
+        shown = {"build": [k for k in range(n) if (k >= current if reverse else k <= current)],
+                 "window": [k for k in range(n) if abs(k - current) <= window], "all": list(range(n))}[mode]
         context = [k for k in shown if k != current]
-        if context:
-            points = np.concatenate([context_points[k] for k in context])
-            colours = np.concatenate([context_labels[k] for k in context])
-            ax3d.scatter(points[:, 0], points[:, 2], points[:, 1], c=colours, s=s, depthshade=False,  # type: ignore
-                         alpha=context_alpha, **colour_kwargs) # type: ignore
-        points = context_points[current]
-        ax3d.scatter(points[:, 0], points[:, 2], points[:, 1], c=context_labels[current], s=s_current,  # type: ignore
-                     depthshade=False, **colour_kwargs) # type: ignore
-
-        ax3d.set_xlim(lower[0], upper[0]); ax3d.set_ylim(lower[2], upper[2]); ax3d.set_zlim(lower[1], upper[1])  # type: ignore
-        ax3d.set_box_aspect((np.ptp(all_points[:, 0]), np.ptp(all_points[:, 2]) * z_exaggeration,  # type: ignore
-                             np.ptp(all_points[:, 1])))
-        ax3d.view_init(elev, azimuths[frame])  # type: ignore
-        ax3d.set_xlabel("x"); ax3d.set_ylabel("z (cutting axis)"); ax3d.set_zlabel("y")  # type: ignore
-
+        heading = f"z = {z[current]:g} µm, section {current + 1} of {n}"
+        marks = ([points(context, s, context_alpha)] if context else []) + [points([current], s_current, 1.0)]
+        space = Panel(marks, kind="3d", title=f"{title}: {heading}" if title else heading, aspect=0.85, view=(elev, float(angle)), legend=None,
+                      box=(size[0], max((z.max() - z.min()) * z_exaggeration, 1e-9), size[1]), x=Axis("x", limits=(low[0], high[0]), ticks=()),
+                      y=Axis("z (µm)", limits=(z.min(), z.max())), z=Axis("y", limits=(low[1], high[1]), ticks=()))
+        panels = [space]
         if show_section:
-            ax2d = fig.add_subplot(1, 2, 2)
-            xy = section_xy[current]
-            ax2d.scatter(xy[:, 0], xy[:, 1], c=section_labels[current], s=max(s_current, 2.0), linewidths=0,
-                         **colour_kwargs) # type: ignore
-            ax2d.set_xlim(lower[0], upper[0]); ax2d.set_ylim(lower[1], upper[1])
-            ax2d.set_aspect("equal"); ax2d.set_xticks([]); ax2d.set_yticks([])
-            ax2d.set_title(f"section {current + 1}/{n_sections}")
-
-        heading = f"z = {z[current]:.0f}  ({current + 1}/{n_sections})"
-        fig.suptitle(f"{title}: {heading}" if title else heading)
-
+            own = plane_index[current]
+            flat = plot_domains.panel(coords[current][own], groups[current][own], n_domains=count, model=model)
+            pad = 0.03 * size
+            flat.x.limits, flat.y.limits = (low[0] - pad[0], high[0] + pad[0]), (low[1] - pad[1] - 0.08 * size[1], high[1] + pad[1])
+            panels.append(flat)
+        width = 150.0 if show_section else 89.0
+        fig, axes = Figure(panels, width=width, letters=False, scale=figsize[0] * 25.4 / width if figsize else 1.0).render("matplotlib")
+        axes[0].set_xlim(low[0], high[0]), axes[0].set_ylim(z.min(), z.max()), axes[0].set_zlim(low[1], high[1])
         buffer = io.BytesIO()
         fig.savefig(buffer, format="png", dpi=dpi)
         plt.close(fig)
         buffer.seek(0)
         frames.append(Image.open(buffer).convert("RGB"))
-
-    # Same palette for all frames (adaptive palette from the first frame keeps the domain colours stable)
-    palette_frame = frames[0].quantize(colors=255, method=Image.Quantize.MEDIANCUT)
-    frames = [f.quantize(palette=palette_frame, dither=Image.Dither.NONE) for f in frames]
-    frames[0].save(path, save_all=True, append_images=frames[1:], duration=[int(round(d)) for d in frame_durations],
-                   loop=loop, optimize=False, disposal=2)
+    palette = frames[-1 if mode == "build" and not bounce else 0].quantize(colors=255, method=Image.Quantize.MEDIANCUT)
+    frames = [f.quantize(palette=palette, dither=Image.Dither.NONE) for f in frames]
+    frames[0].save(path, save_all=True, append_images=frames[1:], duration=[int(round(t)) for t in times], loop=loop, optimize=False, disposal=2)
     return path
 
 
-def plot_section_errors(
-    errors: dict, 
-    ax: Optional[Axes] =None, 
-    xlabel: str = "Section",
-    ylabel: str = "Mean error (µm)",
-    band=None, 
-    title: str | None = None
-) -> Axes:
-    """Per-section error curves of several methods (``{"name": (K,) array}``); ``band`` adds a shaded sd band."""
-    ax = _get_ax(ax, figsize=(6.5, 3.8))
-    styles = ["o-", "s-", "^-", "d-"]
-    for i, (name, e) in enumerate(errors.items()):
-        e = np.asarray(e)
-        ax.plot(np.arange(1, len(e) + 1), e, styles[i % 4], ms=3.5, label=f"{name} (mean {e.mean():.1f})")
+@plot_function
+def plot_section_errors(errors: Mapping[str, np.ndarray], xlabel: str = "section", ylabel: str = "mean error (µm)", band=None, title: str | None = None,
+                        sections: Sequence[int] | None = None) -> Panel:
+    """Curves over the sections for up to four methods (``{"name": (K,) array}``, NaN for missing sections); ``band`` adds a shaded sd."""
+    theme = get_theme()
+    if len(errors) > 4:
+        raise ValueError("more than four curves cannot be told apart; split them into several plots")
+    n = len(next(iter(errors.values())))
+    x = np.arange(1, n + 1) if sections is None else np.asarray(sections)
+    panel = Panel(title=title or "", aspect=0.55, legend="auto", x=Axis(xlabel), y=Axis(ylabel))
     if band is not None:
-        ax.fill_between(np.arange(1, len(band) + 1), 0, band, color="#1f77b4", alpha=0.15, label="posterior sd")
-    ax.set_xlabel(xlabel); ax.set_ylabel(ylabel); ax.legend(frameon=False, fontsize=9)
-    if title:
-        ax.set_title(title)
-    return ax
+        panel.marks.append(Band(x, np.zeros(n), np.asarray(band, float), theme.primary, label="posterior sd"))
+    colors = [theme.context, theme.accent, theme.primary] if len(errors) == 3 else theme.categories
+    for i, (name, values) in enumerate(errors.items()):
+        values = np.asarray(values, float)
+        panel.marks.append(Line(x, values, color=colors[i], marker=MARKERS[i], label=f"{name} (mean {np.nanmean(values):.3g})"))
+    top = max(float(np.nanmax(np.asarray(v, float))) for v in errors.values())
+    panel.y.limits = (0, (1.12 + 0.13 * len(errors)) * top)
+    return panel
 
 
-def plot_pair_weights(
-    reconstruction_or_stack,
-    ax=None, 
-    threshold: float = 0.5, 
-    title: str = "Robust pair weights"
-) -> Axes:
-    """Bar chart of the robust weights τ_e of all pairs (red: down-weighted below ``threshold``)."""
-    ax = _get_ax(ax, figsize=(7, 3.2))
-    st = getattr(reconstruction_or_stack, "stack", reconstruction_or_stack)
-    items = sorted(st.tau.items())
-    v = [t for _, t in items]
-    ax.bar(np.arange(len(v)), v, color=["#d62728" if t < threshold else "#1f77b4" for t in v])
-    step = max(1, len(v) // 12)
-    ax.set_xticks(np.arange(len(v))[::step])
-    ax.set_xticklabels([f"{k + 1}→{l + 1}" for (k, l), _ in items][::step], rotation=60, fontsize=8)
-    ax.set_ylim(0, 1.08); ax.set_ylabel("τ"); ax.set_title(title)
-    return ax
+@plot_function
+def plot_pair_weights(reconstruction_or_stack, threshold: float = 0.5, title: str = "", sections: Sequence | None = None) -> Panel:
+    """
+    Robust weight of every registered pair; pairs below ``threshold`` contradict the others and are highlighted.
+
+    ``sections`` gives the names of the sections (default: 1, 2, ...).
+    """
+    theme = get_theme()
+    stack = getattr(reconstruction_or_stack, "stack", reconstruction_or_stack)
+    items = sorted((stack if isinstance(stack, Mapping) else stack.tau).items())
+    name = (lambda k: str(k + 1)) if sections is None else (lambda k: str(sections[k]))
+    x, weights = np.arange(len(items)), np.array([t for _, t in items], float)
+    low = weights < threshold
+    panel = Panel(title=title, aspect=0.42, legend="figure", y=Axis("pair weight τ", limits=(0, 1.04)),
+                  x=Axis("pair", ticks=x[::max(1, len(x) // 24)], ticktext=[f"{name(a)}–{name(b)}" for (a, b), _ in items][::max(1, len(x) // 24)], rotate=True,
+                         limits=(-0.7, len(x) - 0.3)))
+    for keep, color, label in ((~low, theme.primary, "consistent"), (low, theme.accent, f"weight below {threshold:g}")):
+        if keep.any():
+            panel.marks.append(Bars(x[keep], weights[keep], color, width=0.7, label=label, hover={"weight": weights[keep]}))
+    panel.marks.append(Rule(threshold))
+    return panel
 
 
-def plot_trajectories(
-    z: np.ndarray, 
-    trajectories: dict, 
-    component: int = 0, 
-    ax=None, 
-    title: str | None = None,
-    ylabel: str | None = None
-) -> Axes:
-    """Trajectories along z of a structure's centroid for several reconstructions (``{"name": (K, 2)}``)."""
-    ax = _get_ax(ax, figsize=(6, 3.8))
-    for name, c in trajectories.items():
-        style = dict(color="k", lw=2) if name == "truth" else dict(lw=1.3, marker="o", ms=3)
-        ax.plot(z, np.asarray(c)[:, component], label=name, **style) # type: ignore
-    ax.set_xlabel("z (µm)"); ax.set_ylabel(ylabel or f"centroid {'xy'[component]} (µm)")
-    ax.legend(frameon=False, fontsize=9)
-    if title:
-        ax.set_title(title)
-    return ax
+@plot_function
+def plot_trajectories(z, trajectories: Mapping[str, np.ndarray], component: int = 0, title: str | None = None, ylabel: str | None = None) -> Panel:
+    """Position of a structure along z in several reconstructions (``{"name": (K, 2) centroids}``); "truth" is drawn in black."""
+    theme = get_theme()
+    others = [name for name in trajectories if name != "truth"]
+    if len(others) > 4:
+        raise ValueError("more than four curves cannot be told apart; split them into several plots")
+    panel = Panel(title=title or "", aspect=0.6, legend="auto", x=Axis("z (µm)"), y=Axis(ylabel or f"centroid {'xy'[component]} (µm)"))
+    for name, centroids in trajectories.items():
+        style = dict(color=theme.ink, width=1.6) if name == "truth" else dict(color=theme.categories[others.index(name)], marker=MARKERS[others.index(name)])
+        panel.marks.append(Line(np.asarray(z, float), np.asarray(centroids, float)[:, component], label=name, **style))
+    return panel
+
+
+@plot_function
+def plot_stack_fields(lattice, u, M, coords_per_section, sections: Sequence[int], names: Sequence | None = None, resolution: int = 180,
+                      arrow_scale: float = 4.0) -> list[list[Panel]]:
+    """
+    Artefact fields (top, removed) and anatomical fields (bottom, kept) of several sections.
+
+    Parameters
+    ----------
+    lattice, u, M : fields of a :class:`StackResult`
+    sections : indices of the sections to show
+    names : name of every section of the stack, optional
+    """
+    rows = []
+    for theta, label, row_label in ((u, "|<b>u</b>| (µm)", "artefact"), (M, "|<b>M</b>| (µm)", "anatomy")):
+        grids = [displacement_grid(coords=coords_per_section[k], lattice=lattice, theta=theta[k], resolution=resolution) for k in sections]
+        scale = _field_scale(np.concatenate([np.linalg.norm(g["disp"], axis=2)[~g["mask"]] for g in grids]), "magnitude", label=label)
+        row = [plot_displacement_quiver.panel(grid=g, colorscale=scale, scale=arrow_scale, every=resolution // 10) for g in grids]
+        row[0].row_label = row_label
+        for i, (panel, k) in enumerate(zip(row, sections)):
+            panel.title = "" if rows else f"section {names[k] if names is not None else k + 1}"
+            panel.scalebar = None if i == 0 and not rows else 0
+        rows.append(row)
+    return rows
+
+
+@plot_function
+def plot_stack_traces(history: Sequence[Mapping]) -> list[Panel]:
+    """Precisions and pair weights after every iteration of the assembly (``stack.history``)."""
+    x, theme = np.array([h["iter"] + 1 for h in history]), get_theme()
+    values = lambda key: np.array([h[key] for h in history], float)
+    axis = lambda: Axis("iteration", ticks=x, limits=(x[0] - 0.3, x[-1] + 0.3))
+    return [Panel([Line(x, values("beta"), marker="o")], x=axis(), y=Axis("artefact precision β", log=True)),
+            Panel([Line(x, values("eta_mean"), marker="o")], x=axis(), y=Axis("mean anatomy precision η", log=True)),
+            Panel([Line(x, values("tau_mean"), marker="o", label="mean"), Line(x, values("tau_min"), marker="s", color=theme.accent, label="smallest")], x=axis(),
+                  y=Axis("pair weight τ", limits=(0, 1.35)), legend="upper right")]
+
+
+@plot_function
+def plot_anatomy_precision(lattice, eta, coords=None, title: str | None = None) -> Panel:
+    """
+    Learned precision of the anatomical change along z for every control point.
+
+    Small values mark regions in which the anatomy bends strongly between sections.
+    """
+    values = np.log10(np.asarray(eta, float)).reshape(lattice.shape).T
+    x0, y0 = lattice.origin - lattice.h / 2
+    extent = (x0, x0 + lattice.shape[0] * lattice.h, y0, y0 + lattice.shape[1] * lattice.h)
+    panel = Panel([Raster(values, extent, ColorScale.of(values, get_theme().sequential, "log<sub>10</sub> η"), "log10 η")], kind="map", title=title or "")
+    if coords is not None:
+        from scipy.spatial import cKDTree  # type: ignore[import-not-found]
+        from ..core.graph import median_spacing
+        outside = cKDTree(coords).query(lattice.nodes)[0].reshape(lattice.shape).T > max(lattice.h, 6 * median_spacing(coords))
+        panel.marks[0].values = np.where(outside, np.nan, values)
+        low, high = np.asarray(coords).min(0), np.asarray(coords).max(0)
+        pad = 0.06 * (high - low)
+        panel.x.limits, panel.y.limits = (low[0] - pad[0], high[0] + pad[0]), (low[1] - pad[1], high[1] + pad[1])
+    return panel
+
+
+@plot_function
+def plot_stack_sd(coords, sd, title: str | None = None, scale: ColorScale | None = None) -> Panel:
+    """Posterior standard deviation of the aligned positions of one section (``reconstruction.uncertainty(k)``)."""
+    return value_map(coords, sd, scale or ColorScale.of(sd, get_theme().uncertainty, "posterior sd (µm)", vmin=0.0), title or "")

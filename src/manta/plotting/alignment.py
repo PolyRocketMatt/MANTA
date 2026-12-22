@@ -1,126 +1,176 @@
-"""Before/after overlays and per-cell error maps."""
-from typing import Any, Optional
+"""Positions of two sections before and after registration."""
+from __future__ import annotations
 
-import matplotlib.pyplot as plt
+from typing import Any, Mapping
+
 import numpy as np
 
-from matplotlib.axes import Axes
-from matplotlib.patches import Circle
+from ..core.graph import median_spacing
+from ..core.mesh import Mesh
+from ..registration._common import _occupied_area
+from ._cells import box_outline, cell_points, common_limits, in_box, subsample, value_map
+from ._figure import plot_function
+from ._marks import RGB, ColorScale, Line, MixedPoints, Panel
+from ._theme import get_theme
 
-from ._layout import panel_grid
-from ._style import SOURCE_COLOR, TARGET_COLOR, _get_ax, _marker_size, _subsample, _tissue_axes, add_colorbar
+
+__all__ = ["plot_overlay", "plot_pairwise", "plot_alignment_steps", "plot_density_overlay", "plot_error_map"]
 
 
-__all__ = ["plot_overlay", "plot_pairwise", "plot_error_map"]
-
-
-def plot_overlay(
-    source: np.ndarray, 
-    target: np.ndarray, 
-    ax: Optional[Axes] = None, 
-    title: str | None = None, 
-    s: float | None = None, 
-    alpha: float = 0.55,
-    max_points: int | None = 6000, 
-    legend: bool = True, 
-    source_label: str = "source",
-    target_label: str = "target", 
-    seed: int = 0
-) -> Axes:
+@plot_function
+def plot_overlay(source, target, title: str | None = None, s: float | None = None, alpha: float = 1.0, max_points: int | None = None,
+                 legend: bool = True, source_label: str = "source", target_label: str = "target", seed: int = 0) -> Panel:
     """
-    Overlay of source (red) and target (blue) cell positions.
+    Source and target cells in one map.
+
+    The cells of both sections are drawn in one random order, so neither section hides the other: aligned tissue shows
+    an even mixture of both colours, and misaligned borders show one pure colour.
 
     Parameters
     ----------
     source, target : (N, 2) arrays
-        Positions to overlay (e.g. raw source and target, or warped source and target).
+        Positions to compare, e.g. ``result.transform()`` and the target.
+    s : float, optional
+        Marker area in points^2 (default: from the cell spacing).
     max_points : int, optional
-        Random subsample per section (same seed for reproducible figures).
+        Random subset of this size per section.
+    seed : int
+        Seed of the drawing order and of the subset.
     """
-    src_pts = source
-    tgt_pts = target
-
-    ax = _get_ax(ax)
-    i = _subsample(len(tgt_pts), max_points, seed + 1)
-    j = _subsample(len(src_pts), max_points, seed)
-    size = s or _marker_size(max(len(i), len(j)), 3.0)
-    ax.scatter(tgt_pts[i, 0], tgt_pts[i, 1], c=TARGET_COLOR, s=size, alpha=alpha, linewidths=0, rasterized=True,
-               label=target_label)
-    ax.scatter(src_pts[j, 0], src_pts[j, 1], c=SOURCE_COLOR, s=size, alpha=alpha, linewidths=0, rasterized=True,
-               label=source_label)
-    _tissue_axes(ax, title)
-    if legend:
-        ax.legend(loc="lower left", markerscale=max(1.0, 4.0 / np.sqrt(size)), frameon=False, fontsize=9)
-    return ax
+    theme = get_theme()
+    layers = []
+    for coords, color, label, offset in ((target, theme.target, target_label, 1), (source, theme.source, source_label, 0)):
+        index = subsample(len(coords), max_points, seed + offset)
+        layers.append(cell_points(coords, index, s, fill=0.95, color=color, alpha=alpha, label=label, hover={"cell": index}))
+    return Panel([MixedPoints(layers, seed)], kind="map", title=title or "", legend="figure" if legend else None)
 
 
-def plot_pairwise(
-    source: np.ndarray, 
-    target: np.ndarray,
-    result: Any = None, 
-    mapped: Optional[np.ndarray] = None, 
-    axes: Optional[np.ndarray] = None, 
-    max_points: int | None = 6000,
-    titles: tuple[str, str] = ("before", "after MANTA")
-) -> np.ndarray:
+@plot_function
+def plot_pairwise(source, target, result: Any = None, mapped=None, max_points: int | None = None,
+                  titles: tuple[str, str] = ("before", "after"), s: float | None = None) -> list[Panel]:
     """
-    Two panels: source on target before alignment, and the warped source on the target after alignment.
+    Source on target before and after registration, with equal limits.
 
     Parameters
     ----------
-    source, target : (N, 2) arrays
-    result : PairResult, optional
-        Used to warp ``source`` (``result.transform(source)``) if ``mapped`` is not given.
+    result : NonRigidAlignment, optional
+        Used to warp ``source`` if ``mapped`` is not given.
     mapped : (N, 2) array, optional
-        Pre-computed warped source positions.
+        Warped source positions.
     """
-    if mapped is None:
-        mapped = result.transform(source)
-    if axes is None:
-        _, axes = panel_grid(1, 2)
-        axes = axes.ravel()
-    plot_overlay(source, target, ax=axes[0], title=titles[0], max_points=max_points)
-    plot_overlay(mapped, target, ax=axes[1], title=titles[1], max_points=max_points, legend=False) # type: ignore
-    return axes
+    mapped = result.transform(source) if mapped is None else mapped
+    return _steps({titles[0]: source, titles[1]: mapped}, target, max_points, s)
 
 
-def plot_error_map(
-    coords: np.ndarray, 
-    errors: np.ndarray, 
-    ax: Optional[Axes] = None, 
-    vmax: float | None = None, 
-    cmap: str = "viridis", 
-    title: str | None = None,
-    label: str = "error (µm)", 
-    max_points: int | None = None, 
-    seam: tuple[tuple[int,int],tuple[int,int]] | None = None, 
-    circle: tuple[tuple[int, int], int] | None =None
-) -> Axes:
+def _steps(steps: Mapping[str, np.ndarray], target, max_points, s=None) -> list[Panel]:
+    axes = common_limits(target, *steps.values())
+    panels = []
+    for i, (title, coords) in enumerate(steps.items()):
+        panel = plot_overlay.panel(coords, target, title=title, max_points=max_points, s=s)
+        panel.x, panel.y = axes
+        panel.scalebar = None if i == 0 else 0
+        panels.append(panel)
+    return panels
+
+
+@plot_function
+def plot_alignment_steps(steps: Mapping[str, np.ndarray], target, region=None, keep_source=None, keep_target=None,
+                         max_points: int | None = None) -> list[list[Panel]]:
     """
-    Colour cells by their error (e.g. distance to the true position).
+    Overlay after every step of the registration, and optionally an enlarged region below.
+
+    Parameters
+    ----------
+    steps : dict {title: (N_A, 2) positions of the source cells}
+    target : (N_B, 2) array
+    region : (x0, x1, y0, y1), optional
+        Region to enlarge in a second row.
+    keep_source, keep_target : bool arrays, optional
+        Cells shown in the enlarged region (for example one thin domain; default: all).
+    """
+    target = np.asarray(target, float)
+    rows = [_steps(steps, target, max_points)]
+    if region is None:
+        return rows
+    below = []
+    keep_target = np.ones(len(target), bool) if keep_target is None else np.asarray(keep_target, bool)
+    for i, (panel, coords) in enumerate(zip(rows[0], steps.values())):
+        panel.marks.append(box_outline(region))
+        coords = np.asarray(coords, float)
+        chosen = np.ones(len(coords), bool) if keep_source is None else np.asarray(keep_source, bool)
+        a, b = coords[chosen & in_box(coords, region)], target[keep_target & in_box(target, region)]
+        theme = get_theme()
+        spacing = median_spacing(target) if len(target) > 2 else 1.0
+        layers = [cell_points(p, color=c, label=l) for p, c, l in ((b, theme.target, "target"), (a, theme.source, "source"))]
+        for layer in layers:
+            layer.diameter, layer.dense = 1.3 * spacing, len(layer.x) > 5000
+        zoom = Panel([MixedPoints(layers), box_outline(region)], kind="map", legend="figure", scalebar=None if i == 0 else 0)
+        x0, x1, y0, y1 = region
+        edge = 0.01 * (x1 - x0)
+        zoom.x.limits, zoom.y.limits = (x0 - edge, x1 + edge), (y0 - edge, y1 + edge)
+        below.append(zoom)
+    return [rows[0], below]
+
+
+@plot_function
+def plot_density_overlay(source, target, sigma: float | None = None, source_weights=None, target_weights=None, title: str = "",
+                         limits=None) -> Panel:
+    """
+    Densities of both sections as one image: overlap is dark, mismatch keeps the colour of its section.
+
+    Parameters
+    ----------
+    sigma : float, optional
+        Blur width (default: three cell spacings).
+    source_weights, target_weights : (N,) arrays, optional
+        Weight per cell, for example the probability of one domain.
+    limits : (Axis, Axis), optional
+        Axes shared with other panels.
+    """
+    from matplotlib.colors import to_rgb
+    source, target, theme = np.asarray(source, float), np.asarray(target, float), get_theme()
+    sigma = sigma or 3.0 * median_spacing(target)
+    mesh = Mesh.covering([source, target], sigma / 2, 3 * sigma)
+    images = []
+    for coords, weights in ((source, source_weights), (target, target_weights)):
+        weights = np.ones(len(coords)) if weights is None else np.asarray(weights, float)
+        density = mesh.blur(mesh.splat(coords, weights), sigma)[..., 0].T / mesh.h ** 2 * _occupied_area(coords) / len(coords)
+        images.append(np.clip(density / np.percentile(density[density > 0.02 * density.max()], 90), 0, 1))
+    rgb = np.ones(images[0].shape + (3,))
+    for image, color in zip(images, (theme.source, theme.target)):
+        rgb *= 1 - image[..., None] * (1 - np.array(to_rgb(color)))                     # colours multiply, like inks
+    x0, y0 = mesh.origin - mesh.h / 2
+    panel = Panel([RGB(rgb, (x0, x0 + mesh.shape[0] * mesh.h, y0, y0 + mesh.shape[1] * mesh.h))], kind="map", title=title)
+    if limits is not None:
+        panel.x, panel.y = limits
+    return panel
+
+
+@plot_function
+def plot_error_map(coords, errors, vmax: float | None = None, cmap: str | None = None, title: str | None = None,
+                   label: str = "error (µm)", max_points: int | None = None, seam=None, circle=None, scale: ColorScale | None = None) -> Panel:
+    """
+    Cells coloured by an error, such as the distance to the true position.
 
     Parameters
     ----------
     seam : ((x, y), (nx, ny)), optional
-        Point and normal of a straight tear seam to draw as a dashed line.
-    circle : ((x, y), r), optional
-        Region (e.g. removed tissue) to outline.
+        Point and normal of a straight tear, drawn as a dashed line.
+    circle : ((x, y), radius), optional
+        Region to outline, for example removed tissue.
+    scale : ColorScale, optional
+        Scale shared with other panels.
     """
-    ax = _get_ax(ax)
-    errors = np.asarray(errors)
-    idx = _subsample(len(coords), max_points)
-    vmax = vmax if vmax is not None else max(np.percentile(errors, 95), 1e-9)
-    sc = ax.scatter(coords[idx, 0], coords[idx, 1], c=errors[idx], cmap=cmap, vmin=0, vmax=vmax,
-                    s=_marker_size(len(idx)), linewidths=0, rasterized=True)
-    _tissue_axes(ax, title or f"mean {errors.mean():.1f} / median {np.median(errors):.1f}")
+    theme, errors, coords = get_theme(), np.asarray(errors, float), np.asarray(coords, float)
+    scale = scale or ColorScale.of(errors, cmap or theme.sequential, label, vmin=0.0, vmax=vmax, percentile=95)
+    panel = value_map(coords, errors, scale, title or "", max_points)
     if seam is not None:
-        p, n = np.asarray(seam[0]), np.asarray(seam[1])
-        t = np.array([-n[1], n[0]])
-        L = np.array([-1e5, 1e5])
-        xl, yl = ax.get_xlim(), ax.get_ylim()
-        ax.plot(p[0] + L * t[0], p[1] + L * t[1], color="c", ls="--", lw=1.0)
-        ax.set_xlim(xl); ax.set_ylim(yl)
+        point, normal = np.asarray(seam[0], float), np.asarray(seam[1], float)
+        along = np.array([-normal[1], normal[0]]) / np.linalg.norm(normal)
+        reach = (coords - point) @ along
+        ends = point + np.outer([reach.min(), reach.max()], along)
+        panel.marks.append(Line(ends[:, 0], ends[:, 1], color=theme.highlight, dash="dash"))
     if circle is not None:
-        ax.add_patch(Circle(circle[0], circle[1], fill=False, ec="c", ls="--", lw=1.0))
-    add_colorbar(sc, ax, label)
-    return ax
+        angle = np.linspace(0, 2 * np.pi, 121)
+        panel.marks.append(Line(circle[0][0] + circle[1] * np.cos(angle), circle[0][1] + circle[1] * np.sin(angle), color=theme.highlight, dash="dash"))
+    return panel
