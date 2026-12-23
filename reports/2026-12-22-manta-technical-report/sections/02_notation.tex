@@ -1,0 +1,64 @@
+\clearpage
+\section{Notation}\label{sec:notation}
+
+Vectors and matrices are bold. Lengths are in micrometres. A hat marks a final estimate. \Cref{tab:notation} lists the symbols; some letters differ from those in the source
+code. Only $b$ is used twice: it is a bin size in \cref{sec:rigid} and a section index in \cref{sec:stack}.
+
+{\small
+\renewcommand{\arraystretch}{1.12}
+\begin{longtable}{@{}P{3.0cm}P{12.2cm}@{}}
+  \caption{Notation.}\label{tab:notation}\\
+  \toprule Symbol & Meaning \\ \midrule \endfirsthead
+  \multicolumn{2}{@{}l}{\small\itshape \Cref{tab:notation}, continued}\\ \toprule Symbol & Meaning \\ \midrule \endhead
+  \bottomrule \endfoot
+  \multicolumn{2}{@{}l}{\textbf{Cells and sections}}\\
+  $A,\;B$ & source section and target section \\
+  $\vx_i,\;\vy_j\in\R^2$ & position of source cell $i=1,\dots,N_A$ (after rigid alignment) and target cell $j=1,\dots,N_B$ \\
+  $E$ & extent: the larger side of the bounding box of both sections \\
+  $\delta$ & cell spacing: median distance of a cell to its nearest neighbour \\
+  $|A|,\;|B|$ & occupied tissue area of a section \\
+  $\vf_i$ & molecular embedding of cell $i$ (PCA scores and NMF loadings) \\ \midrule
+  \multicolumn{2}{@{}l}{\textbf{Domains}}\\
+  $K,\;K_\ell$ & number of domains at the finest level, and at hierarchy level $\ell$ \\
+  $r^A_{ik},\;r^B_{jk}$ & probability that source cell $i$ or target cell $j$ belongs to domain $k$ \\
+  $\pi_k$ & share of domain $k$ among all cells \\
+  $\mP$ & row-normalised adjacency matrix of the spatial neighbour graph \\
+  $\beta_{\mathrm P}$ & Potts coupling \\ \midrule
+  \multicolumn{2}{@{}l}{\textbf{Rigid alignment}}\\
+  $\mR,\;\vt$ & rotation matrix and translation \\
+  $b$ & side of the square tissue bins \\ \midrule
+  \multicolumn{2}{@{}l}{\textbf{Displacement field}}\\
+  $\vd(\vx)$ & displacement field \\
+  $\vphi_i=\vx_i+\vd(\vx_i)$ & warped position of source cell $i$ \\
+  $\Delta,\;P$ & spacing and number of the control points of the lattice \\
+  $\beta_p(\vx),\;\vb(\vx)$ & basis function of control point $p$, and the vector of all $P$ basis functions at $\vx$ \\
+  $\mB$ & $N_A\times P$ matrix with rows $\vb(\vx_i)\tran$ \\
+  $\mTheta=[\vtheta_x\;\vtheta_y]$ & $P\times2$ matrix of control-point displacements; $\vtheta\in\R^{2P}$ stacks the two columns \\
+  $\mD,\;\mL=\mD\tran\mD$ & second-difference stencils (rows $\mD_e$) and bending matrix \\
+  $\alpha,\;\alpha_0$ & precision of the bending energy and of the displacement magnitude \\
+  $\mQ=\alpha\mL+\alpha_0\mI$ & prior precision of one displacement component \\
+  $s$ & expected amplitude of the deformation, as a fraction of $E$ \\ \midrule
+  \multicolumn{2}{@{}l}{\textbf{Image stage}}\\
+  $\sigma$ & blur width; in the point stage, the width of the matching kernel \\
+  $\Gauss_\sigma$ & isotropic Gaussian density in the plane with standard deviation $\sigma$ \\
+  $\vg\in\pix,\;h$ & pixel of the mesh, and pixel size \\
+  $I^A_c,\;I^B_c$ & density image of channel $c=0,\dots,C-1$ (channel 0 is occupancy, the others are domains) \\
+  $\omega_c$ & channel weight \\
+  $\tau^2,\;\rho_{\vg}$ & residual variance, and robust weight of pixel $\vg$ \\
+  $\kappa$ & number of pixels that share one independent noise value \\ \midrule
+  \multicolumn{2}{@{}l}{\textbf{Point stage and uncertainty}}\\
+  $q_{ij},\;q_{0j}$ & responsibility of source cell $i$, or of the outlier component, for target cell $j$ \\
+  $w,\;\nu$ & outlier weight, and probability that a domain label is uninformative \\
+  $\Lambda_{ij}$ & label factor of a pair of cells \\
+  $n_i,\;\vm_i$ & matched mass $\sum_jq_{ij}$ and first moment $\sum_jq_{ij}\vy_j$ of source cell $i$ \\
+  $\mC,\;v_i$ & posterior covariance of $\vtheta_x$ (equal to that of $\vtheta_y$), and the resulting variance of $\vphi_i$ per component \\
+  $\mH,\;\psi$ & observed information of the data, and spatial design effect \\
+  $\mSigma$ & posterior covariance of $\vtheta$ \\ \midrule
+  \multicolumn{2}{@{}l}{\textbf{Stack}}\\
+  $a,b=1,\dots,S$ & sections at positions $z_a$ along the cutting axis; $e=(a,b)$ denotes a registered pair \\
+  $\vu_a,\;\vM_a$ & artefact field and anatomical field of section $a$ (control-point displacements) \\
+  $\vv_a=\vu_a+\vM_a$ & total displacement of section $a$ \\
+  $\beta,\;\beta_0$ & bending and magnitude precision of the artefacts \\
+  $\eta_p,\;\gamma,\;\varepsilon$ & precision of the anatomy along $z$, of its bending within a section, and of its magnitude \\
+  $\tau_e$ & robust weight of pair $e$ \\
+\end{longtable}}

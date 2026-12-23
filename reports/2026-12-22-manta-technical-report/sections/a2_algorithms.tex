@@ -1,0 +1,69 @@
+\section{Algorithms}\label{app:algorithms}
+
+\Cref{alg:rigid,alg:pair,alg:stack} summarise the three main procedures with their default values.
+
+\begin{algorithm}[htbp]
+  \caption{Rigid alignment (\cref{sec:rigid})}\label{alg:rigid}
+  \begin{algorithmic}[1]
+    \Require source and target positions and embeddings; bin sizes
+    \Ensure rotation $\mR$ and translation $\vt$
+    \State $\mR\gets\mI$,\; $\vt\gets\mathbf0$
+    \For{each bin size $b$, from largest to smallest}
+      \State bin the source in its current pose, $\mR\vx_i+\vt$, and the target; keep bins with at least 16 cells
+      \State match bins that are mutually most similar in cosine similarity
+      \If{there are fewer than 3 matches} \textbf{continue} \EndIf
+      \For{2000 random triples of matches}
+        \State fit a rigid transform (\cref{eq:kabsch}, equal weights); count the matches within $0.1\,b$
+      \EndFor
+      \State $\mR',\vt'\gets$ weighted fit to the largest set of agreeing matches
+      \State $\mR\gets\mR'\mR$,\; $\vt\gets\mR'\vt+\vt'$
+    \EndFor
+  \end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[htbp]
+  \caption{Non-rigid registration of a pair (\cref{sec:image,sec:point,sec:uncertainty})}\label{alg:pair}
+  \begin{algorithmic}[1]
+    \Require rigidly aligned source $\vx_i$, target $\vy_j$, domain probabilities, hierarchy $\mathbf G_\ell$
+    \Ensure field $\hat{\vtheta}$, covariance $\mSigma$, information $\mH/\psi$
+    \State derive the levels $(\sigma_l,\text{lattice}_l,\text{domain level}_l)$ from $E$ and $\delta$ (\cref{eq:schedule})
+    \For{each level $l$}\Comment{image stage}
+      \State refine the lattice if required (\cref{eq:refine}); compute the target image $I^B$
+      \State compute the Gauss--Newton preconditioner (\cref{eq:gn})
+      \For{3 alternations}
+        \State minimise $\mathcal F$ (\cref{eq:imageenergy}) over $\mTheta$ with L-BFGS; at the first level, over an affine map
+        \State update $\tau^2$, then $\rho_{\vg}$ (\cref{eq:robust})
+      \EndFor
+    \EndFor
+    \State $\mTheta_{\mathrm{image}}\gets\mTheta$;\; $\sigma\gets2\delta$,\; $w\gets0.05$,\; $\nu\gets0.2$,\; $\alpha\gets\alpha^{(0)}$
+    \For{at most 25 iterations}\Comment{point stage}
+      \State E-step: $q_{ij},q_{0j}$ for the $k$ nearest warped source cells (\cref{eq:estep})
+      \State solve \cref{eq:mstep}; while $\min_i\det\nabla\vphi(\vx_i)<0.1$, double $\alpha$ and solve again
+      \State update $\sigma^2,w,\nu,\alpha$ (\cref{eq:sigmaw,eq:nualpha})
+      \State stop after at least 3 iterations if no cell moved by more than $0.01\,\delta$
+    \EndFor
+    \If{$\mathcal F_{\mathrm{data}}(\mTheta)>1.1\,\mathcal F_{\mathrm{data}}(\mTheta_{\mathrm{image}})$} $\mTheta\gets\mTheta_{\mathrm{image}}$ \EndIf
+    \State compute $\mH$, $\psi$ and $\mSigma$ (\cref{eq:louis,eq:deff,eq:posterior})
+  \end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[htbp]
+  \caption{Stack assembly (\cref{sec:stack})}\label{alg:stack}
+  \begin{algorithmic}[1]
+    \Require sections in a common rigid frame, positions $z_a$, pairwise results for neighbours and next neighbours
+    \Ensure artefact fields $\hat{\vu}_a$, anatomical fields $\hat{\vM}_a$, aligned positions
+    \State form $\mH_e,\mathbf h_e$ for every pair, merging both directions if available
+    \State initialise $\beta,\beta_0,\eta_p,\gamma,\varepsilon$ from the length scales;\; $\tau_e\gets1$
+    \For{5 iterations}
+      \State assemble $\bm\Omega$ (\cref{eq:stacksystem}) and factorise it
+      \State posterior mean: solve with right-hand side $\sum_e\tau_e\,\mathbf d_e\otimes\mathbf h_e$
+      \State 8 posterior samples: add noise with covariance $\bm\Omega$ to the right-hand side and solve again
+      \State update $\beta,\eta_p$ (\cref{eq:stackhyper}) and $\tau_e$ (\cref{eq:tau}) from the samples
+    \EndFor
+    \State subtract the artefact field from the positions of each section (\cref{eq:aligned})
+  \end{algorithmic}
+\end{algorithm}
+
+\FloatBarrier
+
+\FloatBarrier

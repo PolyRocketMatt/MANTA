@@ -1,0 +1,58 @@
+\section{Derivations}\label{app:derivations}
+
+\subsection{Bending precision from a length scale}\label{app:alpha}
+
+Under the prior $\vtheta_x\sim\Normal(\mathbf0,(\alpha\mL)^{-1})$, restricted to the space in which $\mL$ is invertible, the expected bending energy is $\E[\vtheta_x\tran\mL\vtheta_x]=\operatorname{rank}(\mL)/\alpha=(P-3)/\alpha$. The rank is $P-3$ because three independent functions, the constant and the two linear ones, have no bending energy.
+
+A sine wave $d(\vx)=a\sin(kx_1)$ on a square of side $E$ has the bending energy
+\begin{equation}
+  \int_{E\times E}\bigl(ak^2\sin(kx_1)\bigr)^2\dd A=\tfrac12\,a^2k^4E^2 .
+\end{equation}
+With $a=sE$ and wavelength $E/2$, that is $k=4\pi/E$, this equals $\tfrac12s^2(4\pi)^4$. Setting both energies equal gives \cref{eq:alpha}.
+
+\subsection{Correlated pixels}\label{app:kappa}
+
+The random part of a density image is, to first approximation, white noise convolved with $\Gauss_\sigma$. The covariance of two pixels at distance $u$ is then proportional to $(\Gauss_\sigma*\Gauss_\sigma)(u)$, a Gaussian with variance $2\sigma^2$, so the correlation is $\exp(-u^2/4\sigma^2)$. The variance of a sum over many pixels exceeds that of independent pixels by the sum of the correlations,
+\begin{equation}
+  \kappa=\sum_{\vg}e^{-\lVert\vg\rVert^2/4\sigma^2}\approx\frac1{h^2}\int e^{-\lVert\vu\rVert^2/4\sigma^2}\dd^2u=4\pi\Bigl(\frac\sigma h\Bigr)^2 .
+\end{equation}
+Dividing the log-likelihood by $\kappa$ gives it the weight of the independent information. With $h=\sigma/2$, $\kappa=16\pi\approx50.3$.
+
+\subsection{Gradient of the image energy}\label{app:gradient}
+
+Let $F=\frac1{2\tau^2\kappa}\sum_{\vg}\rho_{\vg}\sum_c\omega_c\,\epsilon_c(\vg)^2$. Only $I^A_c$ depends on the warped positions, and $\partial\Gauss_\sigma(\vg-\vphi_i)/\partial\vphi_i=-(\nabla\Gauss_\sigma)(\vg-\vphi_i)=(\nabla\Gauss_\sigma)(\vphi_i-\vg)$, because the gradient of a symmetric kernel is odd. Therefore
+\begin{equation}
+  \frac{\partial F}{\partial\vphi_i}=\frac1{\tau^2\kappa}\sum_{\vg}\rho_{\vg}\sum_c\omega_c\,\epsilon_c(\vg)\,\frac{|A|}{N_A}\,c_{ic}\,(\nabla\Gauss_\sigma)(\vphi_i-\vg),
+\end{equation}
+which is \cref{eq:imagegrad} after exchanging the sum and the gradient. The chain rule $\vphi_i=\vx_i+\sum_p\beta_p(\vx_i)\vtheta_p$ gives the gradient with respect to the control points, $\mB\tran\,\partial F/\partial\bm\Phi+\mQ\mTheta$. For the affine level, the control points are linear functions of six parameters, and the gradient is projected onto them.
+
+\subsection{Updates of the point stage}\label{app:em}
+
+With $q(Z,\vtheta)=q(Z)\,q(\vtheta)$ and $q(\vtheta)=\Normal(\hat{\mTheta},\mC\text{ per component})$, the lower bound of the log-evidence is, up to constants,
+\begin{equation}
+  \begin{aligned}
+  \mathcal B=\;&\sum_jq_{0j}\log\frac{w}{|B|}+\sum_{ij}q_{ij}\Bigl[\log\frac{1-w}{N_A}+\log\Lambda_{ij}-\log\sigma^2-\frac{\lVert\vy_j-\vphi_i\rVert^2+2v_i}{2\sigma^2}\Bigr]\\
+  &-\sum_{j}\Bigl(q_{0j}\log q_{0j}+\sum_iq_{ij}\log q_{ij}\Bigr)+\E_q[\log p(\vtheta\mid\alpha)]+\mathcal H[q(\vtheta)]+\log p(w)+\log p(\alpha).
+  \end{aligned}
+\end{equation}
+The term $2v_i$ is $\E_q\lVert\vphi_i-\hat{\vphi}_i\rVert^2$ for the two components. Each update maximises $\mathcal B$ over one block:
+\begin{itemize}
+  \item over $q(Z)$: the responsibilities in \cref{eq:estep};
+  \item over $q(\vtheta)$: a Gaussian whose precision collects all quadratic terms, \cref{eq:mstep};
+  \item over $\sigma^2$: setting $\partial\mathcal B/\partial\sigma^2=0$ gives the weighted mean square in \cref{eq:sigmaw};
+  \item over $w$: the mode of $\log p(w)+\sum_jq_{0j}\log w+\sum_{ij}q_{ij}\log(1-w)$ with $\sum_jq_{0j}+\sum_{ij}q_{ij}=N_B$;
+  \item for $\nu$: \cref{eq:label} is itself a mixture of an uninformative and an informative label, and $\nu/\Lambda_{ij}$ is the probability of the first given a match, which yields a standard mixture update;
+  \item for $\alpha$: with a Gamma prior of shape 1 and rate $1/\alpha^{(0)}$, and neglecting $\alpha_0$ in the determinant of $\mQ$, the posterior is a Gamma distribution. The two components contribute $2\cdot\frac{P-3}2$ to the shape and $\tfrac12\E_q\sum_e\lVert\mD_e\mTheta\rVert^2$ to the rate. \Cref{eq:nualpha} is its mean.
+\end{itemize}
+
+\subsection{Observed information}\label{app:louis}
+
+For one target cell, write $p(\vy)=\sum_Zp(\vy,Z)$. Differentiating $\log p(\vy)$ twice gives Louis' identity
+\begin{equation}
+  -\nabla^2\log p(\vy)=\E_{Z\mid\vy}\bigl[-\nabla^2\log p(\vy,Z)\bigr]-\operatorname{Cov}_{Z\mid\vy}\bigl[\nabla\log p(\vy,Z)\bigr].
+\end{equation}
+For a match with source cell $i$, $\log p(\vy_j,i)$ is quadratic in $\vtheta$, with gradient $\mathbf s_{ij}$ and negative Hessian $\sigma^{-2}\,\mI_2\otimes\vb(\vx_i)\vb(\vx_i)\tran$; for an outlier both vanish. Summing over $j$ gives \cref{eq:louis}.
+
+\subsection{Samples from the stack posterior}\label{app:pam}
+
+Let the posterior be $\Normal(\bm\mu,\bm\Omega^{-1})$ with $\bm\Omega\bm\mu=\mathbf r$. If $\bm\varepsilon\sim\Normal(\mathbf0,\bm\Omega)$, the solution of $\bm\Omega\mathbf x=\mathbf r+\bm\varepsilon$ has mean $\bm\mu$ and covariance $\bm\Omega^{-1}\bm\Omega\bm\Omega^{-1}=\bm\Omega^{-1}$: it is an exact sample. The noise is easy to draw because $\bm\Omega$ is a sum of terms $\mathbf F_t\mathbf F_t\tran$, one for each pair and each prior term, so $\bm\varepsilon=\sum_t\mathbf F_t\bm\xi_t$ with independent standard normal vectors $\bm\xi_t$.

@@ -1,0 +1,157 @@
+\section{Results}\label{sec:results}
+
+Four questions are answered separately: whether the running example agrees with an independent annotation, whether known deformations are recovered, whether the stack is consistent, and what the computation costs. None of these results was used to choose parameters. Except where stated, the
+configuration is that of the project notebooks, which sets only the bin sizes (1000, 500, 250)\,\um{} and leaves all other parameters at their defaults (\cref{sec:parameters}).
+
+\subsection{Agreement with an independent annotation}\label{sec:atlasresults}
+
+\citet{zhang2023} registered their sections to the Allen Common Coordinate Framework (CCF) and assigned a brain region and CCF coordinates to most cells. MANTA does not use this information. For every source cell, its nearest target cell after alignment is taken, and three quantities are computed: whether both cells carry
+the same region name, whether they have the same cell subclass, and how far apart their in-plane CCF coordinates are. About 2\,\% of the cells have no region name and are left out.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Agreement of section 75 with its nearest cells in section 76. The interquartile range (IQR) is over cells.}
+  \label{tab:evaluation}
+  \begin{tabular}{@{}lrrrc@{}}
+    \toprule
+    & same region & same subclass & \multicolumn{2}{c}{in-plane CCF distance (\um)} \\ \cmidrule(l){4-5}
+    alignment & (\%) & (\%) & median & IQR \\ \midrule
+    \tablerows{evaluation}
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{figures/evaluation}
+  \caption{Independent evaluation. (a)~Share of cells whose nearest target cell lies in the same CCF region, after each step for the rotated copy. The dashed line is the original section, only centred. (b)~In-plane CCF distance (logarithmic axis; the band is the interquartile range over cells). (c)~Rotation left by the rigid step for
+  \sweepAngles{} rotated copies of section 75 and \sweepSeeds{} seeds each, relative to the target.}
+  \label{fig:evaluation}
+\end{figure}
+
+\Cref{tab:evaluation,fig:evaluation} show three things. First, the rigid step undoes the applied rotation but, with its remaining error, ends below the agreement of the original pose, which was already nearly aligned. Second, the affine step repairs this and exceeds the original pose. Third, the non-rigid levels add a further
+improvement, to \evalFinalRegion\,\% of cells in the same region. The gain of the point stage over the image stage is small. The subclass agreement stays below one third, because neighbouring cells of different sections often have different types even in a perfect registration.
+
+The CCF distance does not reach zero, and it is not expected to. The annotation is itself the result of a registration with its own error, the two sections are different slices of the tissue, and the nearest cell is on average several micrometres away. The final map hardly depends on the rigid
+starting point: starting from the original section instead of the rotated copy changes the mapped positions by a median of \startDiffMedian\,\um{} (95th percentile \startDiffHigh\,\um).
+
+\subsection{Sensitivity of the rigid step}\label{sec:rigidresults}
+
+\begin{table}[htbp]
+  \centering
+  \caption{Net rotation after the rigid step for \sweepRuns{} runs (\sweepAngles{} starting angles, \sweepSeeds{} seeds), for the implemented tolerance and for the value that \param{ransac\_threshold} specifies. The ideal value is near zero, because the original sections are almost aligned.}
+  \label{tab:rigidsweep}
+  \begin{tabular}{@{}lrrcrr@{}}
+    \toprule
+    tolerance & runs & median (\si{\degree}) & IQR (\si{\degree}) & largest $|\cdot|$ (\si{\degree}) & within 2\si{\degree} (\%) \\ \midrule
+    \tablerows{rigid_sweep}
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The rigid step recovers every starting angle to within \sweepTightMax\si{\degree}, which the affine step can correct. In the running example, even leaving out the rigid step, and thus starting with an error of \rotDeg\si{\degree}, lowered the final region agreement only to \sensRotOff\,\%. A tolerance of $0.5\,b$ would be more accurate: \sweepLooseWithin\,\% instead of \sweepTightWithin\,\% of the runs end within 2\si{\degree} (\cref{tab:rigidsweep}).
+
+\subsection{Recovery of known deformations}\label{sec:knownresults}
+
+For real pairs of sections, the true displacement is unknown. A test with a known answer is obtained from a single section: section 75 is split at random into two halves of different cells, one half is displaced by a known smooth field, and it is registered onto the other half. The field is a sum of random plane waves
+with wavelengths between 0.6 and 1.2 times the extent. The test is repeated with three random splits and fields. It is easier than real data in one respect, because the anatomy of both halves is identical, and harder in another, because each half has only half of the cells.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Recovery of known deformations. Values are means over three random splits, with their range. \emph{Rigid} is the error of the best possible rigid transform. Coverage is the share of displacement components within two posterior standard deviations of the truth; a calibrated posterior gives 95\,\%.}
+  \label{tab:knownwarp}
+  \small
+  \begin{tabular}{@{}rrrcrcrrc@{}}
+    \toprule
+    rms displ. & rigid & \multicolumn{2}{c}{MANTA, median (\um)} & \multicolumn{2}{c}{MANTA, 95th pct.\ (\um)} & sd & \multicolumn{2}{c}{coverage (\%)} \\ \cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(l){8-9}
+    (\um) & median & mean & range & mean & range & (\um) & mean & range \\ \midrule
+    \tablerows{known_warp}
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{figures/known_warp}
+  \caption{Recovery of known deformations. (a)~Median error of a cell before and after registration (bands: 25th to 75th percentile over cells; all values averaged over three splits). (b)~Coverage of the interval of two posterior standard deviations; dots are single splits, and the dashed line is the nominal value. (c,\,d)~Error before and after registration for one split with a displacement of \SI{100}{\micro\metre}.}
+  \label{fig:knownwarp}
+\end{figure}
+
+Displacements of up to \SI{100}{\micro\metre} are recovered with a median error of \warpZeroError{} to \warpCError\,\um{} (\cref{tab:knownwarp,fig:knownwarp}). For comparison, the median distance between neighbouring cells in a half is \warpSpacing\,\um. Even without any displacement, the error is \warpZeroError\,\um, which is the noise floor caused by the different cells of the two halves.
+At \SI{200}{\micro\metre} the median error is \warpDError\,\um, against \warpDRigid\,\um{} for the best rigid transform, and large errors remain in places where the domains give little guidance.
+
+\begin{caveat}[posterior standard deviations are too small]
+Between \coverLow\,\% and \coverHigh\,\% of the true values lie within two standard deviations, not 95\,\%. The standard deviation of the standardised errors is between \zLow{} and \zHigh{} instead of 1. The posterior does order the cells by reliability, though only roughly: for displacements of \SI{100}{\micro\metre}, the rank correlation between standard deviation and true error is \rankLow{} to \rankHigh, and the quarter of the cells with the largest standard deviations has \rankRatioLow{} to \rankRatioHigh{} times the median error of the quarter with the smallest. The absolute values should not be read as error bars. A likely reason is that a Gaussian approximation around one solution does not
+include the possibility that a region was attached to the wrong structure.
+\end{caveat}
+
+\subsection{Consistency of the stack}\label{sec:stackresults}
+
+Without a reference volume, a stack can be tested by prediction. The leave-one-section-out divergence maps the two neighbours of a section into its own coordinate frame, interpolates their domain densities linearly in $z$, and compares the prediction with the observed densities by the Jensen--Shannon divergence. The divergence between random halves of the
+section, rescaled to the numbers of cells, estimates the part that is due to sampling and is subtracted. Lower values are better, and zero means that the section is predicted as well as its own cells allow. Common deformations of the whole stack do not affect the measure.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Leave-one-section-out divergence in excess of the sampling floor ($10^{-3}$ bit), mean and range over the \losoSections{} interior sections. Values are comparable within a block but not between blocks, because the domains were fitted separately.}
+  \label{tab:stack}
+  \begin{tabular}{@{}lrc@{}}
+    \toprule
+    & mean & range \\ \midrule
+    \multicolumn{3}{@{}l}{\emph{sections in a common rigid frame}}\\
+    \tablerows{stack_common}
+    \midrule
+    \multicolumn{3}{@{}l}{\emph{\code{reconstruct} on the centred sections}}\\
+    \tablerows{stack_plain}
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{figures/stack_diagnostics}
+  \caption{Stack of sections 71 to 80 in a common rigid frame. (a)~Robust weight of every registered pair. (b)~Leave-one-section-out divergence of each interior section for the centred sections, after chaining rigid transforms, and after assembly.}
+  \label{fig:stackdiag}
+\end{figure}
+
+The assembly lowers the mean excess divergence from \losoCentred{} to \losoAligned{} ($10^{-3}$ bit), a reduction of \losoGain\,\%, and improves \losoImproved{} of \losoSections{} sections (\cref{tab:stack,fig:stackdiag}). Only \stackSmooth\,\% of the correction is smooth along $z$, so the improvement does not come from straightening the specimen. A chain of rigid transforms alone does not help. Calling \code{reconstruct} directly on the centred sections gives a smaller reduction of \losoPlainGain\,\%, and it weights \tauLowPlain{} of \stackPairs{}
+pairs down to below one half, against \tauLow{} in the common frame. Two registrations that start from different rigid poses contradict each other, and the robust weights then discard one of them. This is the consequence of the missing rigid transform described in \cref{sec:stackexample}. The median inconsistency between forward and backward fields is \inverseCommon\,\um{} in the common frame and \inversePlain\,\um{} otherwise.
+
+\subsection{Runtime, processor and memory use}\label{sec:benchmark}
+
+MANTA has two interchangeable backends. The reference implementation uses NumPy and SciPy \citep{harris2020,virtanen2020}. The second one runs the density images, the matching and the dense linear algebra of the non-rigid step in PyTorch \citep{paszke2019}, on a GPU if one is available.
+
+The benchmark uses \benchPairs{} held-out pairs of adjacent sections, with \benchMin{} to \benchMax{} cells per pair. Each pair was run \benchRepeats{} times. The CPU runs used eight cores of one node, and the GPU runs one NVIDIA B300 with eight cores. The running pair is not among them; sections 78 and 79 also belong to the stack example. Loading the data is not included.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{figures/runtime}
+  \caption{Cost against the number of cells, on held-out pairs. (a)~Total wall time (median and range of \benchRepeats{} runs). The upper edge of the GPU band is the first run, which includes the start-up of the GPU libraries. (b,\,c)~Median wall time of the steps, stacked, on the CPU and on the GPU. (d)~Peak resident memory of the process and memory on the GPU.}
+  \label{fig:runtime}
+\end{figure}
+
+\begin{table}[htbp]
+  \centering
+  \caption{Benchmark on held-out pairs. Times in seconds; memory in GiB. $P$ is the number of control points of the final lattice, and evaluations are those of the image stage.}
+  \label{tab:benchmark}
+  \footnotesize\setlength{\tabcolsep}{4.2pt}
+  \begin{tabular}{@{}lrrrrcrcrrr@{}}
+    \toprule
+    & & & & \multicolumn{2}{c}{CPU} & \multicolumn{2}{c}{GPU} & & \multicolumn{2}{c}{peak memory} \\ \cmidrule(lr){5-6}\cmidrule(lr){7-8}\cmidrule(l){10-11}
+    pair & cells & $P$ & eval. & median & range & median & range & speed-up & CPU run & on GPU \\ \midrule
+    \tablerows{benchmark}
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{figures/traces}
+  \caption{Resource use during one registration of the largest pair (\benchMax{} cells): processor cores in use, memory, and GPU utilisation. Colours mark the steps.}
+  \label{fig:traces}
+\end{figure}
+
+A pair takes between \cpuSmall{} and \cpuLarge\,s on the CPU and between \gpuSmall{} and \gpuLarge\,s with the GPU, a speed-up of \speedLow{} to \speedHigh{} (\cref{tab:benchmark,fig:runtime}). For \benchGrowthCells{} times as many cells, the CPU time grows \benchGrowthTime-fold. The growth is not even: between \benchCellsBelow{} and \benchCellsAbove{} cells the image stage becomes much slower, because the smaller cell
+spacing of these sections raises the number of blur levels in \cref{eq:schedule} from \benchLevelsSmall{} to \benchLevelsLarge. The last level always has the largest mesh and is the most expensive one.
+
+The peak memory occurs while the representation is fitted. It grows until the pair holds more cells than the fitting sample of \num{50000} and is constant beyond, at about \cpuPeak\,GiB on the CPU. The GPU run needs \gpuHostPeak\,GiB of host memory, most of it for the GPU libraries, and \gpuMemory\,GiB on the device. \Cref{fig:traces} shows where time could still be saved. The image stage uses about one core, and the point stage alternates between a
+parallel neighbour search and serial steps. The three non-rigid parts account for \cpuFieldShare\,\% of the time of the largest pair, and they keep \coresNonrigid{} cores busy on average, so more than eight cores would help little with the present code.

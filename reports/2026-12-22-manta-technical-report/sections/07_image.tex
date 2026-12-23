@@ -1,0 +1,166 @@
+\section{Image stage: from cells to densities}\label{sec:image}
+
+The image stage estimates the displacement field without deciding which cell corresponds to which. It turns both sections into multi-channel density images, one channel per domain, and finds the field for which the
+images agree. Blurring makes the problem tractable: at a large blur width only the gross shape of the domains is visible, and the images of misaligned structures still overlap.
+
+\subsection{Density images}\label{sec:density}
+
+Every source cell carries the vector of channel values $\mathbf c_i=(1,\,r^{(\ell)}_{i1},\dots,r^{(\ell)}_{iK_\ell})$: a one for occupancy, followed by its domain probabilities at hierarchy level $\ell$. Smoothing the warped cells with a Gaussian kernel gives the density images
+\begin{equation}
+  I^A_c(\vg)=\frac{|A|}{N_A}\sum_{i=1}^{N_A}c_{ic}\,\Gauss_\sigma\bigl(\vg-\vphi_i\bigr),\qquad \Gauss_\sigma(\vu)=\frac{1}{2\pi\sigma^2}\exp\Bigl(-\frac{\lVert\vu\rVert^2}{2\sigma^2}\Bigr),
+  \label{eq:density}
+\end{equation}
+and likewise $I^B_c$ for the target. The factor $|A|/N_A$ is the tissue area per cell. It makes the occupancy close to one inside the tissue whatever the cell density, so two sections with different numbers of cells can be compared. The area $|A|$ is the total area of all
+squares of side $2\delta$ that contain at least one cell.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[hd/.style={font=\sffamily\bfseries\scriptsize,color=accent},lbl/.style={note,color=black,anchor=north,text width=4.3cm}]
+    \begin{scope}
+      \node[hd] at (1.5,3.45) {1\enspace deposit};
+      \draw[gray!50] (0,0) grid[step=1] (3,3);
+      \fill[srccol!55] (0.5,0.5) rectangle (1.5,1.5) (1.5,0.5) rectangle (2.5,1.5) (0.5,1.5) rectangle (1.5,2.5) (1.5,1.5) rectangle (2.5,2.5);
+      \foreach \i in {0,...,3} \foreach \j in {0,...,3} \fill[gray!70] (\i,\j) circle (1pt);
+      \foreach \x/\y/\s in {1/1/3.2,2/1/2.2,1/2/2.3,2/2/1.6} \fill[tgtcol] (\x,\y) circle (\s pt);
+      \draw[dashed,gray] (1.36,0.5) -- (1.36,2.5) (0.5,1.4) -- (2.5,1.4);
+      \fill[srccol,draw=black,line width=0.3pt] (1.36,1.4) circle (2.4pt);
+      \node[note,anchor=west] at (1.42,1.6) {cell $\vphi_i$};
+      \draw[<->,gray] (1,0.35) -- (1.36,0.35) node[midway,below,font=\sffamily\scriptsize,inner sep=1.5pt] {$f_1h$};
+      \node[lbl] at (1.5,-0.15) {the value $c_{ic}$ is shared among the four nearest pixels with weights $(1-f_1)(1-f_2)$, $f_1(1-f_2)$, \dots};
+    \end{scope}
+    \draw[flow] (3.4,1.5) -- ++(0.8,0);
+    \begin{scope}[shift={(4.6,0)}]
+      \node[hd] at (1.7,3.45) {2\enspace blur};
+      \begin{axis}[at={(0,0)},width=5.0cm,height=4.55cm,axis lines=left,grid=none,xtick=\empty,ytick=\empty,xmin=-3.4,xmax=3.4,ymin=0,ymax=1.15,domain=-3.4:3.4,samples=70,cycle list={},clip=false,scale only axis=false]
+        \addplot[ycomb,seriesA,line width=2pt,mark=none] coordinates {(-0.5,1.0)(0,0.62)(1.5,0.8)(2,0.35)};
+        \addplot[srccol,thick] {0.52*exp(-(x+0.33)^2/0.9)+0.40*exp(-(x-1.65)^2/0.9)};
+        \draw[<->,gray] (axis cs:-1.0,0.15) -- (axis cs:-0.33,0.15); \node[font=\sffamily\scriptsize,color=gray] at (axis cs:-1.35,0.18) {$\sigma$};
+      \end{axis}
+      \node[lbl] at (1.7,-0.15) {separable Gaussian filter along rows and columns; cost independent of the number of cells};
+    \end{scope}
+    \draw[flow] (8.55,1.5) -- ++(0.8,0);
+    \begin{scope}[shift={(9.85,0)}]
+      \node[hd] at (2.0,3.45) {3\enspace one image per channel};
+      \node at (2.0,1.5) {\thumb[3.0cm]{density}};
+      \node[lbl] at (2.0,-0.15) {occupancy and $K_\ell$ domains; division by $h^2$ and multiplication by $|A|/N_A$ give $I^A_c$};
+    \end{scope}
+  \end{tikzpicture}
+  \caption{From cells to a density image. The kernel sum in \cref{eq:density} is evaluated on a mesh: the cells are deposited on pixels, and the pixel image is blurred.}
+  \label{fig:densityflow}
+\end{figure}
+
+\paragraph{Evaluation on a mesh} The direct evaluation of \cref{eq:density} needs one kernel per cell and pixel. MANTA uses the particle-mesh scheme of \cref{fig:densityflow} instead \citep{hockney1988}. The pixel size is $h=\sigma/2$, and the mesh extends $4\sigma$ beyond the tissue.
+Depositing a cell bilinearly blurs it with variance $h^2/6$ per axis, and reading an image bilinearly at a cell adds the same amount. The filter therefore uses the reduced width
+\begin{equation}
+  \sigma_{\mathrm{mesh}}^2=\sigma^2-\frac{h^2}{3}
+\end{equation}
+so that a complete kernel sum, deposit, blur and reading, has variance $\sigma^2$. Compared with the direct sum, the relative root-mean-square error of the implementation is \checkMesh\,\%. \Cref{fig:splat} shows the steps on real data.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{figures/splat}
+  \caption{The three steps on real data: a window of \SI{420}{\micro\metre} in section 75 at the finest blur width ($\sigma=\sigmaFine\,$\um). (a)~Cells coloured by the probability of one domain, with the pixel mesh. (b)~Deposited mass per pixel area. (c)~Density image after the blur.}
+  \label{fig:splat}
+\end{figure}
+
+\subsection{Likelihood}\label{sec:imagelik}
+
+The two images are compared with a robust Gaussian model. With the residual $\epsilon_c(\vg)=I^A_c(\vg)-I^B_c(\vg)$, the negative log posterior of the field at one blur width is
+\begin{equation}
+  \mathcal F(\mTheta)=\underbrace{\frac{1}{2\tau^2\kappa}\sum_{\vg\in\pix}\rho_{\vg}\sum_c\omega_c\,\epsilon_c(\vg)^2}_{\text{data}}\;+\;\underbrace{\tfrac12\,\tr\bigl(\mTheta\tran\mQ\,\mTheta\bigr)}_{\text{prior, \cref{eq:prior}}} .
+  \label{eq:imageenergy}
+\end{equation}
+Its four weights have separate tasks.
+
+\begin{description}[style=nextline,leftmargin=1.2em,font=\sffamily\bfseries\small\color{accent}]
+  \item[Channel weights $\omega_c$] Occupancy has $\omega_0=1$, and domain $k$ has $\omega_k=1/(K_\ell\,\pi_k)$. A rare domain fills few pixels and would otherwise be ignored; dividing by its share gives every domain a similar say, and the factor $1/K_\ell$ makes all domains together count about as much as the occupancy.
+  \item[Residual variance $\tau^2$] It is the weighted mean of the squared residuals over the pixels that contain tissue in either section, so a poor fit lowers the weight of the data against the prior.
+  \item[Correlation factor $\kappa$] The noise of neighbouring pixels is correlated, because one cell contributes to all pixels within its kernel. For white noise blurred with $\Gauss_\sigma$, the correlation at distance $u$ is $\exp(-u^2/4\sigma^2)$, and its integral shows how many pixels share one independent value (\cref{app:kappa}):
+        \begin{equation}
+          \kappa=4\pi\,(\sigma/h)^2\approx50 .
+        \end{equation}
+        Without this factor, the data would be counted about fifty times.
+  \item[Robust weights $\rho_{\vg}$] Torn, folded or missing tissue produces large residuals that no smooth field can explain. The residuals are therefore modelled by a Student-$t$ distribution with $\nu_{\mathrm t}=4$ degrees of freedom over the $C$ channels. Written as a scale mixture of Gaussians \citep{lange1989}, it gives each pixel the weight
+        \begin{equation}
+          \rho_{\vg}=\frac{\nu_{\mathrm t}+C}{\nu_{\mathrm t}+\sum_c\omega_c\,\epsilon_c(\vg)^2/\tau^2},
+          \label{eq:robust}
+        \end{equation}
+        which decreases as the residual grows.
+\end{description}
+
+\subsection{Optimisation at one blur width}\label{sec:imageopt}
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[node distance=6mm and 6mm]
+    \node[data,text width=1.95cm] (th) {field $\mTheta$\\[1pt]$\vphi=\mathbf X+\mB\mTheta$};
+    \node[box,right=of th,text width=1.95cm] (im) {source image\\$I^A$ (\cref{eq:density})};
+    \node[box,right=of im,text width=2.2cm] (re) {weighted residual\\$\rho\,\omega_c(I^A_c-I^B_c)$};
+    \node[box,right=of re,text width=2.2cm] (bl) {blur, gradient,\\read at cells};
+    \node[box,right=of bl,text width=2.2cm] (gr) {gradient\\$\mB\tran(\cdot)+\mQ\mTheta$};
+    \node[box,below=9mm of re,text width=5.6cm] (lb) {preconditioned \mbox{L-BFGS} step for $\mTheta$};
+    \node[box,below=6mm of lb,text width=6.4cm] (tw) {update $\tau^2$, then $\rho_{\vg}$ (3 alternations)};
+    \foreach \a/\b in {th/im,im/re,re/bl,bl/gr} \draw[flow] (\a)--(\b);
+    \draw[flow] (gr.south) |- (lb.east); \draw[flow] (lb.west) -| (th.south); \draw[weakflow] (lb) -- (tw); \draw[weakflow] (tw.west) -| ([xshift=-5mm]th.south);
+  \end{tikzpicture}
+  \caption{Optimisation at one blur width. The inner loop (solid) minimises \cref{eq:imageenergy} over the field with fixed weights. The outer loop (dashed) updates the residual variance and the robust weights.}
+  \label{fig:imageloop}
+\end{figure}
+
+The field and the weights are updated in turn (\cref{fig:imageloop}). For fixed $\tau^2$ and $\rho$, the energy is minimised with L-BFGS \citep{liu1989,byrd1995}, for at most 100 iterations. The gradient is computed exactly by the adjoint of the image formation (\cref{app:gradient}). For one cell it is
+\begin{equation}
+  \frac{\partial\mathcal F_{\mathrm{data}}}{\partial\vphi_i}=\frac{|A|}{N_A\,\tau^2\kappa}\sum_cc_{ic}\,\nabla\Bigl[\sum_{\vg}\Gauss_\sigma(\,\cdot\,-\vg)\,\rho_{\vg}\,\omega_c\,\epsilon_c(\vg)\Bigr](\vphi_i),
+  \label{eq:imagegrad}
+\end{equation}
+so a gradient costs about as much as an image: blur the weighted residual, differentiate it, and read it at the warped cells. A cell moves down the slope of the blurred residual of the channels it belongs to.
+
+\paragraph{Preconditioning} The energy is much steeper in some directions than in others: a control point in a tissue region with sharp domain boundaries is tightly constrained, and one outside the tissue hardly at all. L-BFGS needs many iterations on such a surface. MANTA rescales the variables with an
+approximate Hessian. A small displacement field $\vu$ moves the source density like a conserved mass, $\delta I^A_c=-\nabla\cdot(I^A_c\,\vu)$. The derivative of the image with respect to component $a$ of control point $p$ is therefore
+\begin{equation}
+  \frac{\partial I^A_c(\vg)}{\partial\theta_{pa}}\approx-\frac{\partial}{\partial g_a}\Bigl[I^A_c(\vg)\,\beta_p\bigl(\bar{\vx}(\vg)\bigr)\Bigr]=:J_{(\vg,c),(p,a)},
+  \label{eq:gnjac}
+\end{equation}
+where the \emph{pull-back} $\bar{\vx}(\vg)$ is the mean original position of the source cells that now lie around pixel $\vg$. It is needed because the basis functions are defined on the original coordinates, whereas the image lives on the warped ones. The Gauss--Newton matrix and its Cholesky factor
+\begin{equation}
+  \mathbf N=\frac{1}{\tau^2\kappa}\mathbf J\tran\diag(\rho_{\vg}\,\omega_c)\,\mathbf J+\mQ\otimes\mI_2=\mathbf R_{\!N}\mathbf R_{\!N}\tran
+  \label{eq:gn}
+\end{equation}
+define new variables $\bm\xi$ through $\vtheta=\vtheta^{(0)}+\mathbf R_{\!N}^{-\mathsf T}\bm\xi$. In these variables the energy has approximately the same curvature in every direction. The matrix changes only the path of the optimiser, not the minimum, and is computed once per blur width.
+
+\subsection{Annealing from coarse to fine}\label{sec:annealing}
+
+The sequence of blur widths, lattices and domain levels follows from the size of the section and its cell spacing:
+\begin{align}
+  \sigma_1&=0.08\,E,\qquad \sigma_{l+1}=\sigma_l/2\quad\text{while }\sigma_{l+1}\ge2.5\,\delta, \label{eq:schedule}\\
+  \text{refinements}&=\operatorname{round}\log_2\frac{\Delta_0}{4\,\sigma_l},\qquad\text{at most \num{1600} control points},
+\end{align}
+where $\Delta_0=E/4$. The domain level moves from 4 domains at the largest blur to 8 at the smallest. At the first blur width only an affine map with six parameters is fitted. It removes what the rigid step left over, including scale and shear.
+\Cref{tab:levels} lists the schedule of the running example, \cref{fig:density} shows the images that are compared, and \cref{fig:levels} shows how the field builds up.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Image stage of the running example. $\tau$ is the residual standard deviation at the end of the level; evaluations count the energy and gradient computations of all alternations. $\tau$ grows as the blur decreases because sharper images contain more cell-scale noise.}
+  \label{tab:levels}
+  \begin{tabular}{@{}clrrrcrr@{}}
+    \toprule
+    level & model & $\sigma$ (\um) & domains & parameters$^\ast$ & mesh & $\tau$ & evaluations \\ \midrule
+    \tablerows{levels}
+    \bottomrule
+    \multicolumn{8}{@{}l}{\footnotesize $^\ast$\,number of control points $P$, each with two components; for the affine level, the number of parameters}
+  \end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{figures/density}
+  \caption{Density images of one cortical domain at the end of each level: warped source (top), target (middle) and their difference (bottom). When the hierarchy changes from 4 to 8 domains, the hippocampal part becomes a domain of its own. The remaining differences are small and
+  change sign along the layer, which is the pattern of cell-scale noise and not of a displacement.}
+  \label{fig:density}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{figures/levels}
+  \caption{Build-up of the displacement field. Top: total field after each level (colour: length; arrows: direction). Bottom: change made by each level; grey dots are the control points. The affine level explains most of the displacement, the following levels add progressively more local corrections, and the point stage changes the field by a median of \pointStep\,\um.}
+  \label{fig:levels}
+\end{figure}

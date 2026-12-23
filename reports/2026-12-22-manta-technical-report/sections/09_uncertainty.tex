@@ -1,0 +1,43 @@
+\section{Uncertainty of a pairwise field}\label{sec:uncertainty}
+
+A displacement is well determined where domain boundaries cross the tissue and poorly determined inside a large homogeneous domain. The stack assembly has to know the difference, because it weighs many fields against each other. MANTA therefore approximates the posterior of the field by a Gaussian around the final estimate \citep{tierney1986}.
+
+\subsection{Observed information}
+
+If the correspondences were known, the information about the field would be the matrix of the linear system in \cref{eq:mstep}. They are not known, and this loses information. Louis' identity \citep{louis1982} gives the information that remains: the complete-data information minus the variance of the score that is due to the unknown correspondences. With the score
+$\mathbf s_{ij}=\sigma^{-2}\,(\vy_j-\vphi_i)\otimes\vb(\vx_i)\in\R^{2P}$ of a single match,
+\begin{equation}
+  \mH=\underbrace{\mI_2\otimes\frac1{\sigma^2}\mB\tran\diag(\mathbf n)\,\mB}_{\text{complete data}}\;-\;\underbrace{\sum_j\Bigl(\sum_iq_{ij}\,\mathbf s_{ij}\mathbf s_{ij}\tran-\bar{\mathbf s}_j\bar{\mathbf s}_j\tran\Bigr)}_{\text{unknown correspondences}},\qquad
+  \bar{\mathbf s}_j=\sum_iq_{ij}\,\mathbf s_{ij} .
+  \label{eq:louis}
+\end{equation}
+The second term is large where a target cell has many plausible partners at different distances, as in a homogeneous domain. The responsibilities of the outlier component contribute a score of zero.
+
+\subsection{Design effect}\label{sec:deff}
+
+\Cref{eq:louis} treats the residuals of different cells as independent. They are not: real tissue differs locally between two sections, so neighbouring cells share the same residual. The information is therefore divided by a spatial design effect $\psi\ge1$, a concept from survey sampling \citep{kish1965}. The barycentric residual of a source cell is
+$\mathbf e_i=\vm_i/n_i-\vphi_i$. The section is divided into square blocks with the lattice spacing as side, and
+\begin{equation}
+  \psi=\max\Bigl(1,\;\Bigl\langle\frac{n^{\mathrm{eff}}_B\,(\bar e_B-\bar e)^2}{\operatorname{var}(e)}\Bigr\rangle_{B,\,\text{components}}\Bigr),\qquad n^{\mathrm{eff}}_B=\frac{(\sum_{i\in B}n_i)^2}{\sum_{i\in B}n_i^2},
+  \label{eq:deff}
+\end{equation}
+where $\bar e_B$ is the mean residual of block $B$ and only blocks with $n^{\mathrm{eff}}_B\ge3$ are used. The expression is one if block means scatter as much as independent residuals would, and larger if residuals within a block agree with each other.
+
+\subsection{Posterior}
+
+After division by $\psi$, negative eigenvalues of $\mH$, which can occur because the observed information need not be positive definite, are set to zero. The posterior covariance and the standard deviation of a displacement are
+\begin{equation}
+  \mSigma=\bigl(\mH/\psi+\mI_2\otimes\mQ\bigr)^{-1},\qquad
+  \operatorname{sd}(\vx)=\sqrt{\tfrac12\bigl(\vb(\vx)\tran\mSigma_{xx}\vb(\vx)+\vb(\vx)\tran\mSigma_{yy}\vb(\vx)\bigr)} .
+  \label{eq:posterior}
+\end{equation}
+The matrix is dense, so it is computed on the finest lattice with at most \num{1200} control points. Two scalars summarise the fit. The effective number of parameters determined by the data is $\operatorname{dof}=\tr\bigl((\mH/\psi)\mSigma\bigr)$, and the score is the mean log-ratio between the model density of a target cell and the outlier density.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{figures/field}
+  \caption{Final field from section 75 to section 76. (a,\,b)~Components of the displacement. (c)~Jacobian determinant, between \detLow{} and \detHigh; the field does not fold. (d)~Posterior standard deviation. It is smallest around the hippocampus, where many domain boundaries meet, and largest inside the homogeneous thalamus.}
+  \label{fig:field}
+\end{figure}
+
+In the running example, the data determine \postDof{} of \postParams{} parameters. The design effect is \postDeff, and the median standard deviation is \postSdMedian\,\um{} (95th percentile \postSdHigh\,\um; \cref{fig:field}). \Cref{sec:knownresults} compares these standard deviations with true errors and finds that they are too small.

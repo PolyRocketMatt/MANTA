@@ -1,0 +1,36 @@
+\section{Limitations and practical advice}\label{sec:limitations}
+
+\subsection{Limits of the model}
+\begin{itemize}
+  \item \textbf{In-plane correction only.} The position $z$ of a section is taken as given. Tilted or bent sections are not modelled.
+  \item \textbf{Smooth fields.} A B-spline field cannot represent a tear or a fold, where neighbouring cells move apart. The robust weights reduce the influence of such regions but do not repair them.
+  \item \textbf{Domains must be shared.} Tissue that exists in only one section has no counterpart. Between distant sections, or in regions without molecular structure, the field follows the prior.
+  \item \textbf{Linear trends.} A displacement that changes linearly along $z$ is attributed to anatomy. If a specimen drifts steadily during cutting, this artefact remains in the volume. An external reference is needed to detect it.
+  \item \textbf{Uncertainty.} The posterior standard deviations are too small (\cref{sec:knownresults}).
+\end{itemize}
+
+\subsection{Limits of the evaluation}
+All measurements come from one mouse brain and one assay. The agreement with the atlas was measured on one pair, the parameter effects on that pair and on halves of one of its sections, and the stack on ten neighbouring sections. The atlas annotation is itself estimated. No other registration method was run.
+
+\subsection{Known deviations of the implementation}\label{sec:deviations}
+The code of the stated commit differs from its documented intention in the following points. They were found while this document was written; the code was not changed.
+
+\begin{enumerate}
+  \item \textbf{Rigid tolerance.} The inlier tolerance uses \param{fold\_threshold} (0.1) instead of \param{ransac\_threshold} (0.5); see \cref{sec:rigid}. One parameter thereby controls two unrelated things.
+  \item \textbf{Rigid transform and assembly.} \code{reconstruct} and \code{align\_bidirectional} discard the rigid transform of each pair before the assembly, and the sections are re-centred at the start (\cref{sec:stackexample}). Sections must be supplied in a common rigid frame.
+  \item \textbf{Prior centre.} The prior can be centred on a global map, with the options \param{prior\_on\_residual} and \param{rotation\_search} or the argument \code{transform}. The objective of the image stage then uses $\vtheta\tran\mQ(\vtheta-\vtheta_0)$ where $(\vtheta-\vtheta_0)\tran\mQ(\vtheta-\vtheta_0)$ is meant, so the energy does not match its gradient. The defaults are not affected.
+  \item \textbf{Automatic deformation scale.} With \param{auto\_deformation\_scale}, an explicitly passed \code{backend} ends up in the wrong argument and the call fails. It works if the backend is set globally or left at its default.
+  \item \textbf{Parameters without type annotation.} \param{point\_sigma\_min} and \param{dtype} are not annotated in their configuration classes. They cannot be passed to the constructor.
+\end{enumerate}
+
+\subsection{Practical advice}
+\begin{itemize}
+  \item Set the bin sizes \param{scales} in the unit of the coordinates. The default (0.5) suits millimetres; for micrometres use, for example, (1000, 500, 250).
+  \item Bring all sections into one rigid frame before calling \code{reconstruct}.
+  \item Inspect the overlay of a thin domain (as in \cref{fig:overlay}), the support map, and the pair weights $\tau_e$. A pair with a low weight or a high outlier weight deserves a look at the raw sections.
+  \item If the deformation is much larger than about one per cent of the extent, raise \param{deformation\_scale} before changing anything else (\cref{sec:parameters}).
+\end{itemize}
+
+\section{Summary}
+MANTA registers tissue sections through the densities of shared molecular domains. A rigid step supplies the pose, an annealed image likelihood the large-scale field, a mixture model with latent correspondences the detail, and a hierarchical Gaussian model separates the artefact of each section from the anatomy that the sections share. All steps are formulated as inference in explicit
+probabilistic models, which makes their assumptions visible and testable. On the data examined here, known deformations of up to \SI{100}{\micro\metre} are recovered with a median error of \warpZeroError{} to \warpCError\,\um, and a pair of sections is registered in less than a minute on eight cores.

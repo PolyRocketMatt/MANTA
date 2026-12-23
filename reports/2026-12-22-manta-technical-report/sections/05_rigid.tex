@@ -1,0 +1,134 @@
+\section{Rigid alignment}\label{sec:rigid}
+
+The first geometric step finds one rotation $\mR$ and one translation $\vt$ for the whole section. It uses the embeddings only, needs no starting point, and therefore works for
+arbitrary rotations. Its result only has to be good enough for the affine and non-rigid steps that follow.
+
+\subsection{Procedure}
+
+The procedure runs once per bin size $b$, from coarse to fine, and each pass starts from the pose found by the previous one (\cref{fig:rigidflow}).
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[hd/.style={font=\sffamily\bfseries\scriptsize,color=accent},lbl/.style={note,color=black,anchor=north,text width=3.2cm}]
+    % bins
+    \begin{scope}
+      \node[hd] at (1.45,2.5) {1\enspace bin};
+      \draw[gray!55,step=0.55] (0.0,0.0) grid (2.75,2.2);
+      \begin{scope}[rotate around={18:(1.4,1.1)}] \fill[srccol!45,opacity=0.8] (1.4,1.1) ellipse (1.15 and 0.72); \end{scope}
+      \foreach \x/\y in {0.83/0.83,1.38/0.83,1.93/0.83,0.83/1.38,1.38/1.38,1.93/1.38,0.33/0.83,2.4/1.4,1.38/0.4,1.4/1.9} \fill[black] (\x,\y) circle (1.1pt);
+      \node[lbl] at (1.4,-0.1) {mean embedding and\\centroid of every bin\\with $\ge16$ cells};
+    \end{scope}
+    % match
+    \begin{scope}[shift={(4.1,0)}]
+      \node[hd] at (1.45,2.5) {2\enspace match};
+      \begin{scope}[rotate around={18:(0.7,1.1)}] \fill[srccol!45] (0.7,1.1) ellipse (0.62 and 0.95); \end{scope}
+      \fill[tgtcol!35] (2.2,1.1) ellipse (0.62 and 0.95);
+      \foreach \a/\b/\c/\d in {0.45/1.65/1.95/1.6,0.95/1.35/2.45/1.2,0.55/0.75/2.05/0.7} {\draw[okcol,line width=0.8pt] (\a,\b)--(\c,\d); \fill (\a,\b) circle (1.1pt) (\c,\d) circle (1.1pt);}
+      \draw[nocol,line width=0.8pt] (0.95,0.55)--(2.4,1.7); \fill (0.95,0.55) circle (1.1pt) (2.4,1.7) circle (1.1pt);
+      \node[lbl] at (1.45,-0.1) {mutually most similar\\bins, by cosine\\similarity};
+    \end{scope}
+    % ransac
+    \begin{scope}[shift={(8.2,0)}]
+      \node[hd] at (1.45,2.5) {3\enspace RANSAC};
+      \fill[tgtcol!35] (1.45,1.1) ellipse (0.72 and 1.0);
+      \begin{scope}[rotate around={4:(1.45,1.1)}] \draw[srccol,line width=0.9pt] (1.47,1.1) ellipse (0.72 and 1.0); \end{scope}
+      \foreach \x/\y in {1.15/1.6,1.75/1.2,1.3/0.7}{ \draw[okcol,line width=0.6pt] (\x,\y) circle (1.6mm); \fill (\x,\y) circle (1.1pt) (\x+0.05,\y+0.04) circle (1.1pt);}
+      \draw[nocol,line width=0.8pt] (1.75,0.55)--(1.75,1.75); \fill (1.75,0.55) circle (1.1pt) (1.75,1.75) circle (1.1pt);
+      \node[lbl] at (1.45,-0.1) {largest set of matches\\consistent with one\\rigid transform};
+    \end{scope}
+    % compose
+    \begin{scope}[shift={(12.3,0)}]
+      \node[hd] at (1.45,2.5) {4\enspace update};
+      \node[box,text width=2.6cm] at (1.45,1.1) {$\mR\leftarrow\mR'\mR$\\[2pt]$\vt\leftarrow\mR'\vt+\vt'$};
+      \node[lbl] at (1.45,-0.1) {fit $\mR',\vt'$ to the\\accepted matches and\\compose};
+    \end{scope}
+    \foreach \x in {3.15,7.35,11.35} \draw[flow] (\x,1.1) -- ++(0.6,0);
+    \draw[flow] (13.75,-1.45) -- ++(0,-0.35) -| node[note,pos=0.25,below] {repeat with the next smaller bin size $b$, starting from the updated pose} (1.4,-1.42);
+  \end{tikzpicture}
+  \caption{Rigid alignment for one bin size. Green matches agree with a common transform; the red match does not and is rejected.}
+  \label{fig:rigidflow}
+\end{figure}
+
+\begin{enumerate}
+  \item \textbf{Bin.} Source (in its current pose) and target are divided into squares of side $b$. Every bin with at least 16 cells is represented by its mean embedding $\bar{\vf}$ and its centroid $\bar{\vx}$.
+  \item \textbf{Match.} Source bin $m$ and target bin $m'$ are matched if each is the most similar bin of the other, measured by the cosine similarity of $\bar{\vf}_m$ and $\bar{\vf}_{m'}$. The position does not enter.
+  \item \textbf{Select.} Many matches are wrong, because one kind of tissue occurs in several places. RANSAC \citep{fischler1981} draws three matches at random, computes the rigid transform that fits them, and counts the matches that this
+        transform maps to within the tolerance
+        \begin{equation}
+          \lVert\mR'\bar{\vx}_m+\vt'-\bar{\vx}_{m'}\rVert<\epsilon\,b,\qquad\epsilon=0.1 .
+          \label{eq:ransac}
+        \end{equation}
+        After \num{2000} draws, the largest set of agreeing matches is \emph{accepted}; all others are \emph{rejected}.
+  \item \textbf{Fit.} The transform is estimated from the accepted matches by weighted least squares, with weights $\omega_m=\min(n_m,n_{m'})$, the smaller of the two cell counts. With weighted means $\bar{\mathbf a}$ and $\bar{\mathbf b}$ of source and target centroids, the solution is \citep{kabsch1976,umeyama1991}
+        \begin{equation}
+          \begin{gathered}
+          \sum_m\omega_m(\bar{\vx}_{m'}-\bar{\mathbf b})(\bar{\vx}_m-\bar{\mathbf a})\tran=\mathbf U\mathbf S\mathbf V\tran,\\
+          \mR'=\mathbf U\,\diag\bigl(1,\det(\mathbf U\mathbf V\tran)\bigr)\,\mathbf V\tran,\qquad \vt'=\bar{\mathbf b}-\mR'\bar{\mathbf a}.
+          \end{gathered}
+          \label{eq:kabsch}
+        \end{equation}
+        The determinant excludes reflections.
+\end{enumerate}
+A bin size with fewer than three matches, or without a consistent set, is skipped.
+
+\subsection{Accepted and rejected matches in the example}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{figures/rigid_poses}
+  \caption{Pose of section 75 before the rigid alignment and after each of its three passes. The number is the remaining rotation relative to the alignment of the original,
+  unrotated section. The first pass corrects the shift but not the rotation; the second removes most of the rotation; \rigidResidual\si{\degree} remain at the end.}
+  \label{fig:rigidposes}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{figures/rigid_matches}
+  \caption{All matches of the running example, for every bin size. \mbox{(a--c)}~Accepted matches. \mbox{(d--f)}~Rejected matches. Each line joins a source bin (orange, in the pose at the start of
+  that pass) to its target bin (blue). At \SI{1000}{\micro\metre} only \rigidTightAccepted{} of \rigidTightMatches{} matches, all on one side of the section, are accepted. They agree on a translation, while the rejected matches
+  show the rotation. At \SI{250}{\micro\metre} the accepted matches are spread over the section and almost coincide.}
+  \label{fig:rigidmatches}
+\end{figure}
+
+\Cref{fig:rigidposes,fig:rigidmatches} follow the three passes. The first pass shows how the tolerance in \cref{eq:ransac} acts. The centroid of a bin depends on where the grid happens to cut the
+tissue, and the grids of a rotated and an unrotated section cut it differently. Centroids of corresponding bins can therefore differ by a sizeable fraction of $b$. A tolerance of
+$0.1\,b$ (\SI{100}{\micro\metre} here) rejects most of the correct matches, and a small group that happens to agree on a pure translation wins. Finer bins later recover most of the rotation. \Cref{tab:rigid} lists the numbers of matches, and \cref{fig:rigidresiduals} shows how far each match lies from the fitted transform.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{figures/rigid_matches_wide}
+  \caption{The same alignment with the tolerance raised to $0.5\,b$. \mbox{(a--c)}~Accepted matches. \mbox{(d--f)}~Rejected matches. The first pass now accepts \rigidWideAccepted{} of \rigidWideMatches{} matches, which cover the whole section and show the
+  rotation directly. After every pass, the pose is within \rigidWideFirst\si{\degree} of the reference.}
+  \label{fig:rigidmatcheswide}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.95\linewidth]{figures/rigid_residuals}
+  \caption{Distance between the two centroids of every match after the fit of its pass, relative to the bin size. (a)~With the implemented tolerance, the accepted and rejected matches at
+  \SI{500}{\micro\metre} form one continuous distribution that the threshold cuts. (b)~With $0.5\,b$, a gap separates them at the finer bin sizes. A few accepted matches lie above the line because acceptance is
+  tested with the transform of the random draw, before the final fit.}
+  \label{fig:rigidresiduals}
+\end{figure}
+
+\begin{table}[htbp]
+  \centering
+  \caption{Matches per bin size for the rotated copy of section 75 and for the original section, with the implemented tolerance. The original section, which is almost aligned from the start, yields far more accepted
+  matches at coarse bins.}
+  \label{tab:rigid}
+  \begin{tabular}{@{}rrrrrr@{}}
+    \toprule
+    & & \multicolumn{2}{c}{rotated copy} & \multicolumn{2}{c}{original section} \\ \cmidrule(lr){3-4}\cmidrule(l){5-6}
+    bin size (\um) & tolerance (\um) & matches & accepted & matches & accepted \\ \midrule
+    \tablerows{rigid_levels}
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{caveat}[tolerance of the rigid step]
+The configuration has a parameter \param{ransac\_threshold} with default 0.5, but the code multiplies the bin size by \param{fold\_threshold} (default 0.1). The tolerance is therefore $0.1\,b$ whatever value
+\param{ransac\_threshold} has, unless it is \code{None}, which selects a separate rule. \Cref{fig:rigidmatcheswide,sec:rigidresults} show that $0.5\,b$ is the better value for these data.
+\end{caveat}
+
+For the running example the remaining rotation does not matter: the affine step of the next stage removes it, and the final map differs from the one that starts from the unrotated section by a median of
+\startDiffMedian\,\um{} (\cref{sec:atlasresults}).

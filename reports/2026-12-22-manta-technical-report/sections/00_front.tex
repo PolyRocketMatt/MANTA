@@ -1,0 +1,21 @@
+\mantatitlepage{%
+{\sffamily\bfseries\color{accent}Abstract.}\enspace
+Spatial transcriptomics measures gene expression cell by cell in thin tissue sections. Cutting, mounting and imaging displace and deform
+every section independently, so the sections must be registered before they can be analysed as one volume. MANTA is a probabilistic method for
+this task. It embeds the cells of all sections in a shared molecular space, groups them into a hierarchy of spatial domains, and aligns pairs of
+sections in three steps: a rigid transform estimated from matched tissue bins, a B-spline displacement field fitted to blurred domain densities
+from coarse to fine, and a refinement with latent cell correspondences and outliers. Every pairwise field is returned with a Gaussian posterior.
+The stack assembly combines these posteriors and splits the displacement of each section into an artefact, which is independent between sections,
+and an anatomical part, which varies smoothly along the cutting axis. Only the artefact is removed.
+
+\vspace{0.5em}
+This document develops the method from its concepts to its equations, as implemented in the stated version. Sections 75 and 76 of a MERFISH
+atlas of the mouse brain serve as the running example. On this pair, the share of cells whose nearest neighbour in the other section lies in the
+same atlas region rises from \evalInputRegion\,\% for the centred input to \evalFinalRegion\,\% after registration. A pair with \benchMax{} cells takes
+\cpuLarge\,s on eight CPU cores and \gpuLarge\,s with a GPU. The document also explains every parameter, reports the measured effect of changing
+it, and lists the known limitations of the implementation.}
+
+\pagenumbering{arabic}
+\setcounter{page}{2}
+{\setlength{\parskip}{0pt}\tableofcontents}
+\clearpage
