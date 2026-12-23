@@ -15,6 +15,7 @@ from ..config import PairwiseConfig
 from ..core.bspline import Lattice
 from ..core.graph import median_spacing
 from ..registration._common import _stack_coefficients, _unstack_coefficients
+from ..registration._checks import _warn, _without_warnings
 from ..registration.pairwise_non_rigid import align_non_rigid
 from ..registration.pairwise_rigid import align_rigid
 
@@ -156,12 +157,15 @@ def align_bidirectional(
         target_posteriors = posteriors[target] if posteriors is not None else None
 
         # Rigid alignment
-        rigid_alignment = align_rigid(coords[source], coords[target], source_embedding, target_embedding, config, verbose=False)
+        with _without_warnings():
+            rigid_alignment = align_rigid(coords[source], coords[target], source_embedding, target_embedding, config, verbose=False)
 
         # Non-rigid alignment
-        result = align_non_rigid(rigid_alignment.source_transformed, coords[target], source_posteriors, target_posteriors,
-                                 domain_frequencies, memberships, config, lattice=lattice, extent=extent,  # type: ignore
-                                 transform=None, spacing=spacing, backend=backend, verbose=False)
+        with _without_warnings():
+            result = align_non_rigid(rigid_alignment.source_transformed, coords[target], source_posteriors, target_posteriors,
+                                     domain_frequencies, memberships, config, lattice=lattice, extent=extent,  # type: ignore
+                                     transform=None, spacing=spacing, backend=backend, verbose=False)
+        result.failures[:0] = rigid_alignment.failures
         return pair, result     # parallel results arrive in the order of completion
 
     if n_jobs == 1:
@@ -176,6 +180,9 @@ def align_bidirectional(
                     disable=not verbose,
                 )
             )
+
+    for source, target in jobs:
+        _warn(results[source, target].failures, f" of section {source} to section {target}")
 
     forward = {pair: results[pair] for pair in jobs if pair[0] < pair[1]}
     backward = {pair: results[pair] for pair in jobs if pair[0] > pair[1]}

@@ -17,6 +17,7 @@ from ..domains import DomainModel
 from ..metrics.stack_metrics import correction_smoothness, loso_divergence
 from ..preprocessing import JointRepresentation, center, fit_joint_representation
 from ..registration import align_rigid, align_non_rigid
+from ..registration._checks import _warn, _without_warnings
 
 from .reconcile import ReconciliationMode, _common_frame, _pair_list, align_bidirectional, reconcile_pairs
 from .stack import StackResult, assemble, chain_alignment
@@ -321,14 +322,18 @@ def reconstruct(
         pairs = {}
         for source, target in tqdm(_pair_list(n_sections, skip, "forward"), desc="Registering pairs", disable=not verbose):
             # Rigid alignment
-            rigid_alignment = align_rigid(coords[source], coords[target], concatenated_embeddings[source],
-                                          concatenated_embeddings[target], pair_config, verbose=False)
+            with _without_warnings():
+                rigid_alignment = align_rigid(coords[source], coords[target], concatenated_embeddings[source],
+                                              concatenated_embeddings[target], pair_config, verbose=False)
 
             # Non-rigid alignment
-            pairs[(source, target)] = align_non_rigid(
-                rigid_alignment.source_transformed, coords[target], posteriors[source], posteriors[target],
-                domains.prior(), memberships, pair_config, lattice=lattice, extent=extent,  # type: ignore
-                transform=None, spacing=spacing, backend=backend, verbose=False)
+            with _without_warnings():
+                pairs[(source, target)] = align_non_rigid(
+                    rigid_alignment.source_transformed, coords[target], posteriors[source], posteriors[target],
+                    domains.prior(), memberships, pair_config, lattice=lattice, extent=extent,  # type: ignore
+                    transform=None, spacing=spacing, backend=backend, verbose=False)
+            pairs[(source, target)].failures[:0] = rigid_alignment.failures
+            _warn(pairs[(source, target)].failures, f" of section {source} to section {target}")
         return pairs, None, lattice, extent
 
     # Align pairs

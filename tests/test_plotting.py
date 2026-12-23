@@ -235,7 +235,8 @@ def test_domain_colors_follow_the_tree(pair):
 
 # ---------------------------------------------------------------- recomputed quantities
 def test_rigid_trace_reproduces_the_alignment(pair):
-    np.testing.assert_array_equal(pair["passes"][-1]["after"], pair["rigid"].source_transformed)
+    """The trace ends before the refinement: the last pass has the inliers that the alignment accepted."""
+    np.testing.assert_array_equal(pair["passes"][-1]["source"][pair["passes"][-1]["accepted"]], pair["rigid"].inlier_matches[0])
     assert [int(p["accepted"].sum()) for p in pair["passes"]] == [h["n_inliers"] for h in pair["rigid"].history if h["status"] == "ok"]
 
 

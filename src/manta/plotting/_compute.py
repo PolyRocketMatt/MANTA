@@ -9,7 +9,7 @@ from ..config import PairwiseConfig
 from ..core.graph import median_spacing
 from ..core.mesh import Mesh
 from ..registration import pairwise_rigid as _rigid
-from ..registration._common import _channels, _occupied_area
+from ..registration._common import _channels, _occupied_area, _overlap_mixture
 from ..registration._estep import _estep_knn
 from ..registration.pairwise_non_rigid import _n_neighbours
 
@@ -22,7 +22,7 @@ def rigid_trace(source_coords, target_coords, source_embedding, target_embedding
     Every pass of :func:`manta.align_rigid` with all its matches.
 
     The random numbers of ``align_rigid`` are seeded, so the passes are the ones it made with the same arguments. Skipped
-    or failed passes are left out.
+    or failed passes are left out, and so is the refinement that follows the passes.
 
     Parameters
     ----------
@@ -139,8 +139,9 @@ def correspondences(result, domain_model, sections, config: PairwiseConfig | Non
     level = domain_model.levels[min(config.point_domain_level, len(domain_model.levels) - 1)]
     source, target, sigma = result.source_coords, result.target_coords, float(np.sqrt(result.kernel_variance))
     n_neighbours = _n_neighbours(len(source), _occupied_area(source, median_spacing(source)), sigma, config)
-    estep = _estep_knn(result.transform(), np.ones(len(source)), domain_model.posteriors(sections[0], level),
+    weights, area = _overlap_mixture(result.source_in_overlap, result.target_in_overlap, _occupied_area(target, median_spacing(target)))
+    estep = _estep_knn(result.transform(), weights, domain_model.posteriors(sections[0], level),
                        domain_model.posteriors(sections[1], level), domain_model.prior(level), target, sigma, result.outlier_weight, result.label_noise,
-                       _occupied_area(target, median_spacing(target)), n_neighbours, return_pairs=True)
+                       area, n_neighbours, return_pairs=True)
     return dict(index=estep["neighbours"], responsibility=estep["responsibilities"], outlier=estep["outlier_probability"], entropy=estep["entropy"],
                 mass=estep["matched_mass"])

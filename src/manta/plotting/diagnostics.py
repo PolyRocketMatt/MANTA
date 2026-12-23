@@ -38,7 +38,7 @@ def plot_outlier_probability(result, title: str = "outlier probability (target)"
 @plot_function
 def plot_support(result, title: str = "support (source)", max_points: int | None = None) -> Panel:
     """
-    Matched mass of every source cell relative to the mean; values near zero mark cells without a counterpart in the target.
+    Matched mass of every source cell relative to the mean in the overlap; values near zero mark cells without a counterpart in the target.
 
     Parameters
     ----------
@@ -153,31 +153,31 @@ def plot_convergence(result, quantities: Sequence[str] = ("sigma", "outlier_weig
 @plot_function
 def plot_acceptance_test(result, tolerance: float = PairwiseConfig.point_gate_tolerance) -> Panel:
     """
-    Misfit of the finest density images for the field of the image stage and of the point stage, with the acceptance limit.
+    Difference of the domain composition where the sections overlap, for the field of the image stage and of the point stage, with the acceptance limit.
 
-    The field of the point stage is kept if its misfit is below the limit.
+    The field of the point stage is kept if its mismatch is below the limit.
 
     Parameters
     ----------
     result : NonRigidAlignment
         Registration to show.
     tolerance : float
-        Tolerated relative increase of the misfit (``PairwiseConfig.point_gate_tolerance``).
+        Tolerated relative increase of the mismatch (``PairwiseConfig.point_gate_tolerance``).
 
     Raises
     ------
     ValueError
         If the registration made no acceptance test.
     """
-    test = next((entry for entry in result.point_history if "energy_image_stage" in entry), None)
+    test = next((entry for entry in result.point_history if "mismatch_image_stage" in entry), None)
     if test is None:
         raise ValueError("no acceptance test was made (point_mode is not 'auto')")
-    theme, energies = get_theme(), np.array([test["energy_image_stage"], test["energy_point_stage"]])
-    limit = (1 + tolerance) * energies[0]
-    return Panel([Bars([0, 1], energies, [theme.context, theme.primary], width=0.6), Rule(limit, color=theme.accent),
+    theme, mismatches = get_theme(), np.array([test["mismatch_image_stage"], test["mismatch_point_stage"]])
+    limit = (1 + tolerance) * mismatches[0]
+    return Panel([Bars([0, 1], mismatches, [theme.context, theme.primary], width=0.6), Rule(limit, color=theme.accent),
                   Text(-0.45, limit, f"limit (+{100 * tolerance:g} %)", color=theme.accent, va="bottom")], aspect=0.9, legend=None,
                  title="accepted" if test["accepted"] else "rejected", x=Axis(ticks=[0, 1], ticktext=["image\nstage", "point\nstage"], limits=(-0.5, 1.5)),
-                 y=Axis("image energy", limits=(0, 1.18 * max(limit, energies.max()))))
+                 y=Axis("domain mismatch", limits=(0, 1.18 * max(limit, mismatches.max()))))
 
 
 @plot_function

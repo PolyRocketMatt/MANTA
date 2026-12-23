@@ -134,6 +134,18 @@ class PairwiseConfig:
         Estimate an isotropic scale in addition to the rotation and translation.
     weigh_bin_count : bool
         Weight every match by the number of cells in the smaller of its two bins in the final fit of a pass.
+    rigid_refinement : bool
+        Refine the rotation and translation after the passes, by comparing local mean embeddings on the overlap.
+    pose_search : bool
+        Also search over all rotations and shifts, and use the pose at which the sections agree best. Otherwise the pose
+        of the passes is used.
+    pose_search_step : float
+        Step of the rotations of the search, in degrees.
+    pose_candidates : int
+        Number of poses of the search that are refined and compared with the pose of the passes.
+    refinement_max_shift : float
+        Largest median distance by which the refinement may move the overlap, in bin sizes of the last pass. A larger
+        move is rejected.
     lattice_start : float
         Spacing of the initial lattice of control points, as a fraction of the extent.
     deformation_scale : float
@@ -186,10 +198,20 @@ class PairwiseConfig:
     prior_on_residual : bool or None
         Centre the priors on the fitted global map, so that only the residual deformation is penalised. None does so if
         ``rotation_search`` is on.
+    partial_overlap : {"auto", "always", "never"}
+        Settings for partial overlaps: ``overlap_mask`` is switched on and ``magnitude_scale`` is lowered to
+        ``partial_magnitude_scale``. "auto" does so if the overlap is low, unless a quick test shows that the domains
+        agree better without; it leaves the settings alone if ``overlap_mask`` or ``rotation_search`` is on.
+    partial_overlap_below : float
+        Overlap below which "auto" acts: the share of the cells that lie on tissue of the other section, for the section
+        where it is smaller.
+    partial_magnitude_scale : float
+        Largest ``magnitude_scale`` of the settings for partial overlaps.
     overlap_mask : bool
-        Evaluate the image likelihood only in the region imaged in both sections.
+        Evaluate the image likelihood only in the region imaged in both sections. The region is determined at the start
+        of every level.
     overlap_dilation : float
-        Dilation of the overlap region, in blur widths.
+        Margin added around the overlap region, in blur widths of the level.
     auto_deformation_scale : tuple of float or None
         Candidate values of ``deformation_scale``; the one with the highest held-out likelihood is used. None uses
         ``deformation_scale`` itself.
@@ -200,10 +222,10 @@ class PairwiseConfig:
     auto_seed : int
         Seed of the held-out selection.
     point_mode : {"auto", "always", "never"}
-        Point stage: "auto" keeps its result only if it does not degrade the finest image fit, "always" keeps it
+        Point stage: "auto" keeps its result only if the domains agree in the overlap as well as after the image stage, "always" keeps it
         without this check and "never" skips the stage.
     point_gate_tolerance : float
-        Relative increase of the image data term that the check of "auto" tolerates.
+        Relative increase of the domain mismatch in the overlap that the check of "auto" tolerates.
     point_refinements : int
         Additional halvings of the lattice spacing for the point stage.
     point_domain_level : int
@@ -243,7 +265,7 @@ class PairwiseConfig:
     use_domains : bool
         Use the domain posteriors, if given. Otherwise only the positions of the cells are matched.
     seed : int
-        Seed of RANSAC.
+        Seed of RANSAC and of the cells drawn for the pose search and the test of the settings for partial overlaps.
     """
 
     # Rigid pre-alignment
@@ -256,6 +278,11 @@ class PairwiseConfig:
     ransac_threshold: float | None = 0.5
     allow_scaling: bool = False
     weigh_bin_count: bool = True
+    rigid_refinement: bool = True
+    refinement_max_shift: float = 2.0
+    pose_search: bool = True
+    pose_search_step: float = 6.0
+    pose_candidates: int = 5
 
     # Transformation model
     lattice_start: float = 0.25
@@ -286,6 +313,9 @@ class PairwiseConfig:
     rotation_range: float = 90.0
     rotation_step: float = 1.0
     prior_on_residual: bool | None = None
+    partial_overlap: str = "auto"
+    partial_overlap_below: float = 0.9
+    partial_magnitude_scale: float = 0.02
     overlap_mask: bool = False
     overlap_dilation: float = 2.0
     auto_deformation_scale: tuple[float, ...] | None = None

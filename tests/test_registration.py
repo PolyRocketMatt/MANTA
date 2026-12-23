@@ -61,12 +61,12 @@ def test_rigid_uses_the_ransac_threshold(moved):
     assert run(ransac_threshold=0.2).history[0]["n_inliers"] < reference.history[0]["n_inliers"]
     trace = rigid_trace(*arguments, config)
     assert [p["tolerance"] for p in trace] == [config.ransac_threshold * p["bin_size"] for p in trace]
-    np.testing.assert_array_equal(trace[-1]["after"], reference.source_transformed)
+    np.testing.assert_array_equal(trace[-1]["after"], run(rigid_refinement=False, pose_search=False).source_transformed)
 
 
 def test_rigid_skips_passes_without_filled_bins(sections):
     a, b = sections
-    result = manta.align_rigid(a.coords, b.coords, a.embedding, b.embedding, manta.PairwiseConfig(min_bin_points=10_000), verbose=False)
+    result = manta.align_rigid(a.coords, b.coords, a.embedding, b.embedding, manta.PairwiseConfig(min_bin_points=10_000, pose_search=False), verbose=False)
     assert all(h["status"].startswith("skipped") for h in result.history)
     np.testing.assert_array_equal(result.rotation, np.eye(2))
 
@@ -74,7 +74,7 @@ def test_rigid_skips_passes_without_filled_bins(sections):
 def test_rigid_skips_passes_with_fewer_matches_than_a_ransac_sample(moved):
     """The coarse passes have more than three matches, but fewer than are drawn per trial."""
     *arguments, _ = moved
-    config = manta.PairwiseConfig(ransac_iter=300)
+    config = manta.PairwiseConfig(ransac_iter=300, pose_search=False)
     n_matches = [h["n_matches"] for h in manta.align_rigid(*arguments, config, verbose=False).history]
     assert 3 <= n_matches[0] < n_matches[-1]
     config = replace(config, ransac_min_samples=n_matches[0] + 1)
@@ -177,7 +177,7 @@ def test_candidate_scales_are_fitted_with_the_transform(sections, fast_config, m
         return align(*args, **kwargs)
 
     monkeypatch.setattr(pairwise_non_rigid, "align_non_rigid", record)
-    config = fast_config(auto_deformation_scale=(0.001, 0.02), point_max_iter=1)
+    config = fast_config(auto_deformation_scale=(0.001, 0.02), point_max_iter=1, partial_overlap="never")
     align(a.coords @ rotation(12).T, b.coords, config=config, transform=transform, verbose=False)
     assert len(received) == 3 and all(given is transform for given in received)
 
