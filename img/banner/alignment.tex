@@ -1,0 +1,73 @@
+% Overview figure "2D Alignment". make_layers.py writes the layers; then: pdflatex alignment.tex
+\input{style}
+\begin{document}
+\begin{tikzpicture}
+  \figureframe{2D Alignment}{Outputs}
+
+  \method{0.45}{5.45}{Load sections}
+  \layer{1.85}{9.55}{width=2.62cm}{source}
+  \layer{4.52}{9.55}{width=2.32cm}{target}
+  \node[text=source,font=\smalltext] at (1.85,7.25) {source}; \node[text=target,font=\smalltext] at (4.52,7.25) {target};
+
+  \method{6.75}{5.45}{Identify domains}
+  \layer{8.15}{9.55}{width=2.62cm}{source_domains}
+  \layer{10.82}{9.55}{width=2.32cm}{target_domains}
+  \node[text=source,font=\smalltext] at (8.15,7.25) {source}; \node[text=target,font=\smalltext] at (10.82,7.25) {target};
+
+  \method{13.05}{4.45}{Align rigidly}
+  \layer{15.27}{9.62}{height=3.45cm}{rigid}
+  % translate, rotate, scale
+  \begin{scope}[shift={(14.27,7.28)},scale=0.72]
+    \foreach \a in {0,90,180,270} \draw[icon arrow] (0,0) -- (\a:0.36);
+  \end{scope}
+  \begin{scope}[shift={(15.27,7.28)},scale=0.72]
+    \draw[icon arrow] (60:0.30) arc[start angle=60,end angle=375,radius=0.30];
+    \fill[ink] (0,0) circle[radius=0.05];
+  \end{scope}
+  \begin{scope}[shift={(16.27,7.28)},scale=0.72]
+    \draw[icon] (-0.32,-0.32) rectangle (0.02,0.02);
+    \draw[icon,densely dashed,line width=0.6pt] (-0.32,-0.32) rectangle (0.34,0.34);
+    \draw[icon arrow] (0.02,0.02) -- (0.31,0.31);
+  \end{scope}
+
+  \method{18.35}{4.85}{Align densities}
+  \foreach \level/\y in {coarse/10.38,fine/8.50}{
+    \node[rotate=90,font=\smalltext] at (18.68,\y) {\level};
+    \layer{19.88}{\y}{height=1.74cm}{\level_source}
+    \layer{22.12}{\y}{height=1.74cm}{\level_target}
+    \draw[icon,line width=0.8pt,{Triangle[length=1.4mm,width=1.4mm]}-{Triangle[length=1.4mm,width=1.4mm]}] (20.80,\y) -- (21.22,\y);}
+  \node[text=source,font=\smalltext] at (19.88,7.25) {source}; \node[text=target,font=\smalltext] at (22.12,7.25) {target};
+
+  \method{24.05}{4.00}{Refine by cell}
+  \layer{26.05}{9.62}{height=3.45cm}{point}
+  % regular grid to deformed grid
+  \begin{scope}[shift={(25.30,7.28)},scale=0.72]
+    \foreach \t in {-0.33,-0.11,0.11,0.33} \draw[icon,line width=0.6pt] (\t,-0.33) -- (\t,0.33) (-0.33,\t) -- (0.33,\t);
+    \draw[icon arrow] (0.62,0) -- (1.46,0);
+  \end{scope}
+  \begin{scope}[shift={(26.80,7.28)},scale=0.72]
+    \foreach \t in {-0.33,-0.11,0.11,0.33}{
+      \draw[icon,line width=0.6pt] plot[domain=-0.33:0.33,samples=20,smooth] ({\t+0.07*sin(300*\x+120*\t)},{\x+0.05*sin(400*\t)});
+      \draw[icon,line width=0.6pt] plot[domain=-0.33:0.33,samples=20,smooth] ({\x+0.07*sin(300*\t+120*\x)},{\t+0.05*sin(400*\x)});}
+  \end{scope}
+
+  \foreach \x in {5.98,12.28,17.58,23.28} \draw[flow] (\x,9.4) -- ++(0.69,0);
+  \draw[flow] (26.05,6.34) -- (26.05,5.68);
+
+  \outcome{0.45}{Displacement}
+  \layer{2.55}{2.36}{height=3.42cm}{tissue}
+  \begin{scope}[shift={(2.55,2.36)},x=0.0005634cm,y=0.0005634cm,shift={(390,-25)}]
+    \input{layers/displacement}
+  \end{scope}
+  \scalebar{4.95}{1.25}{viridis}{0}{400\um}
+  \outcome{7.55}{Uncertainty}
+  \layer{9.65}{2.36}{height=3.42cm}{uncertainty}
+  \scalebar{11.95}{1.25}{cividis}{0}{16\um}
+  \outcome{14.65}{Support}
+  \layer{16.75}{2.36}{height=3.42cm}{support}
+  \scalebar{19.05}{1.25}{RdBu_r}{0}{2}
+  \outcome{21.75}{Outlier probability}
+  \layer{23.85}{2.36}{height=3.42cm}{outliers}
+  \scalebar{26.15}{1.25}{Reds}{0}{1}
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,67 @@
+% Overview figure "3D Reconstruction". make_layers.py writes the layers; then: pdflatex reconstruction.tex
+\input{style}
+\begin{document}
+\begin{tikzpicture}
+  \figureframe{3D Reconstruction}{Downstream}
+
+  \method{0.45}{6.65}{Stack slices}
+  \layer{3.78}{9.10}{width=6.05cm}{slices}
+
+  % one source slice and its neighbours; the closer the target, the stronger the arrow
+  \method{8.00}{5.05}{Align pairs}
+  \begin{scope}[shift={(10.525,8.05)}]
+    \foreach \k/\c/\s/\turn/\dx/\dy in {-3/target/22/5/0.02/0.07,-2/target/45/-6/-0.03/-0.06,-1/target/80/4/0.03/0.05,0/source/100/0/0/0,1/target/80/-5/-0.02/-0.05,2/target/45/6/0.03/0.06,3/target/22/-4/-0.02/-0.04}
+      \filldraw[fill=\c!\s!white,draw=\c!80!black,line width=0.6pt,line join=round,shift={(0.68*\k+\dx,0.79+\dy)},rotate=\turn] (-0.17,-0.93) -- ++(0.34,0.24) -- ++(0,1.62) -- ++(-0.34,-0.24) -- cycle;
+    \foreach \d/\s/\w/\h in {3/30/0.9/0.98,2/60/1.4/0.72,1/100/2.0/0.44}{
+      \draw[-{Triangle[length=1.9mm,width=1.9mm]},line width=\w pt,draw=ink!\s] (0.05*\d,1.78) .. controls +(0.14*\d,\h) and +(-0.12*\d,\h) .. (0.68*\d,1.86);
+      \draw[-{Triangle[length=1.9mm,width=1.9mm]},line width=\w pt,draw=ink!\s] (-0.05*\d,1.78) .. controls +(-0.14*\d,\h) and +(0.12*\d,\h) .. (-0.68*\d,1.86);}
+    \node[text=source,font=\smalltext] at (0,-0.80) {source}; \node[text=target,font=\smalltext] at (1.45,-0.80) {targets}; \node[text=target,font=\smalltext] at (-1.45,-0.80) {targets};
+  \end{scope}
+
+  % displacement of every slice = random artefact (removed) + smooth anatomy (kept)
+  \method{13.95}{6.65}{Separate artefacts}
+  \def\jitters{{0.42,-0.50,0.58,-0.36,0.46,-0.62,0.40}}
+  \draw[rounded corners=3pt,fill=source!7,draw=source!45,line width=0.6pt] (17.35,9.32) rectangle (19.85,11.05);
+  \draw[rounded corners=3pt,fill=target!7,draw=target!45,line width=0.6pt] (17.35,7.05) rectangle (19.85,8.78);
+  \node[anchor=north west,text=source!90!black,font=\smalltext] at (17.47,10.96) {artefact};
+  \node[anchor=north west,text=target,font=\smalltext] at (17.47,8.69) {anatomy};
+  \node[rotate=90,text=removed,font=\smalltext\bfseries] at (20.18,10.18) {removed};
+  \node[rotate=90,text=kept,font=\smalltext\bfseries] at (20.18,7.91) {kept};
+  \node[font=\fontsize{14}{14}\selectfont] at (18.60,9.05) {+};
+  \node[font=\smalltext] at (15.36,7.25) {measured};
+  \draw[flow,line width=1.1pt] (16.62,9.05) -- ++(0.55,0);
+  \draw[axis] (14.30,8.55) -- (16.42,8.55) (17.60,9.95) -- (19.60,9.95) (17.60,7.27) -- (19.60,7.27);
+  \foreach \k in {0,...,6}{
+    \pgfmathsetmacro{\jitter}{\jitters[\k]}
+    \pgfmathsetmacro{\smooth}{1.35*sin(\k*30)}
+    \coordinate (m\k) at (14.46+0.30*\k,8.55+\smooth+\jitter);
+    \draw[black!35,line width=0.8pt] (14.46+0.30*\k,8.55) -- (m\k);
+    \draw[source,line width=1.3pt] (17.76+0.28*\k,9.95) -- ++(0,0.80*\jitter) coordinate (a\k);
+    \fill[source] (a\k) circle[radius=0.07];
+    \coordinate (s\k) at (17.76+0.28*\k,7.27+0.70*\smooth);}
+  \draw[target,densely dashed,line width=0.9pt] plot[domain=0:6,samples=40] ({14.46+0.30*\x},{8.55+1.35*sin(\x*30)});
+  \draw[target,line width=1.3pt] plot[domain=0:6,samples=40] ({17.76+0.28*\x},{7.27+0.945*sin(\x*30)});
+  \foreach \k in {0,...,6} {\fill[black!75] (m\k) circle[radius=0.075]; \fill[target] (s\k) circle[radius=0.07];}
+
+  \method{21.40}{6.65}{Reconstruct volume}
+  \layer{24.73}{9.10}{width=6.05cm}{volume}
+  \foreach \x in {7.19,13.14,20.69} \draw[flow] (\x,9.4) -- ++(0.69,0);
+  \draw[flow] (24.73,6.34) -- (24.73,5.68);
+
+  \outcome{0.45}{Extract structures}
+  \layer{3.60}{2.56}{width=5.10cm}{hippocampus}
+  \node[text=magenta!55!black,font=\smalltext] at (3.60,0.70) {hippocampus};
+  \outcome{7.55}{Map genes}
+  \layer{10.05}{2.36}{width=4.55cm}{gene}
+  \scalebar{12.55}{1.05}{Blues}{low}{high}
+  \node[anchor=west,font=\smalltext\itshape] at (12.55,3.62) {Lamp5};
+  \outcome{14.65}{Map cell types}
+  \layer{17.80}{2.72}{width=4.35cm}{types}
+  \foreach \c/\t/\x/\y in {1F77B4/glutamatergic/15.05/0.97,D62728/GABAergic/17.55/0.97,AA40FC/vascular/19.40/0.97,FFBB78/oligodendrocyte/15.05/0.64,279E68/astrocyte/17.55/0.64,D0D0D0/other/19.40/0.64}{
+    \definecolor{swatch}{HTML}{\c} \fill[swatch] (\x,\y) circle[radius=0.08]; \node[anchor=west,font=\fontsize{7.9}{9}\selectfont] at (\x+0.14,\y) {\vphantom{gA}\t};}
+  \outcome{21.75}{Find 3D neighbours}
+  \begin{scope}[shift={(24.90,1.38)}]
+    \input{layers/neighbours}
+  \end{scope}
+\end{tikzpicture}
+\end{document}

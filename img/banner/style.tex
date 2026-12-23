@@ -1,0 +1,51 @@
+% Shared style of the two overview figures; typeface and colours of the technical report
+\documentclass[border=0pt]{standalone}
+\usepackage[T1]{fontenc}
+\usepackage[sfdefault]{inter}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,calc}
+\definecolor{ink}{HTML}{1F3A5F}
+\definecolor{accent}{HTML}{2E6DA4}
+\definecolor{band}{HTML}{EEF3F8}
+\definecolor{edge}{HTML}{C9D6E3}
+\definecolor{result}{HTML}{2F6B4F}
+\definecolor{resultband}{HTML}{EEF5F1}
+\definecolor{resultedge}{HTML}{C6DACF}
+\definecolor{source}{HTML}{FF7F0E}
+\definecolor{target}{HTML}{1F77B4}
+\definecolor{removed}{HTML}{C62828}
+\definecolor{kept}{HTML}{2E7D32}
+\newcommand{\smalltext}{\fontsize{9.5}{11}\selectfont}
+\newcommand{\tinytext}{\fontsize{8.3}{9.5}\selectfont}
+\newcommand{\um}{\,{\fontfamily{phv}\selectfont\textmu}m}
+\tikzset{
+  every node/.style={inner sep=0pt},
+  flow/.style={-{Triangle[length=2.4mm,width=2.4mm]},line width=1.5pt,draw=accent},
+  field/.style={-{Triangle[length=0.95mm,width=0.9mm]},line width=0.55pt,draw=black!80},
+  plane/.style={fill=band,draw=accent!55,line width=0.6pt,line join=round,fill opacity=0.88},
+  link/.style={draw=ink,line width=0.8pt},
+  link across/.style={draw=source,line width=0.8pt,densely dashed},
+  focus/.style={fill=source,draw=white,line width=0.6pt},
+  icon/.style={line width=0.9pt,draw=ink,line join=round,line cap=round},
+  icon arrow/.style={icon,-{Triangle[length=1.5mm,width=1.5mm]}},
+  axis/.style={line width=0.6pt,draw=black!60}}
+% \card{left}{bottom}{width}{height}{edge colour}{title colour}{title}
+\newcommand{\card}[7]{%
+  \draw[rounded corners=4pt,fill=white,draw=#5,line width=0.7pt] (#1,#2) rectangle ++(#3,#4);
+  \node[anchor=base,text=#6,font=\fontsize{12.5}{13}\selectfont\bfseries] at (#1+0.5*#3,#2+#4-0.55) {#7};}
+\newcommand{\method}[3]{\card{#1}{6.75}{#2}{5.25}{edge}{ink}{#3}}
+\newcommand{\outcome}[2]{\card{#1}{0.40}{6.30}{4.55}{resultedge}{result}{#2}}
+\newcommand{\layer}[4]{\node at (#1,#2) {\includegraphics[#3]{layers/#4}};}
+% \scalebar{left}{bottom}{map}{low}{high}
+\newcommand{\scalebar}[5]{%
+  \node[anchor=south west] at (#1,#2) {\includegraphics[width=0.22cm,height=2.2cm]{layers/bar_#3}};
+  \node[anchor=west,font=\smalltext] at (#1+0.34,#2+0.10) {#4};
+  \node[anchor=west,font=\smalltext] at (#1+0.34,#2+2.10) {#5};}
+% \figureframe{title}{label of the second row}
+\newcommand{\figureframe}[2]{%
+  \fill[white] (0,0) rectangle (28.5,13.35);
+  \fill[band,rounded corners=6pt] (0.05,6.40) rectangle (28.45,12.35);
+  \fill[resultband,rounded corners=6pt] (0.05,0.05) rectangle (28.45,5.62);
+  \node[anchor=west,fill=ink,text=white,rounded corners=3pt,inner xsep=10pt,inner ysep=6.5pt,font=\fontsize{15}{16}\selectfont\bfseries] at (0.05,12.88) {\vphantom{Ag}#1};
+  \node[anchor=base west,text=result,font=\fontsize{11.5}{12}\selectfont\bfseries] at (0.47,5.15) {#2};}

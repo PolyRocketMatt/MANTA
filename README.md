@@ -19,9 +19,18 @@ position and the expression of every cell, removes the rotation, shift and local
 result is at every location.
 
 <p align="center">
-    <img width="900" src="img/quickstart.png" alt="Two sections before alignment, after the rigid step and after the non-rigid step" />
+    <img width="100%" src="img/alignment.png" alt="2D alignment. Steps: load sections, identify domains, align rigidly, align densities, refine by cell. Outputs: displacement, uncertainty, support, outlier probability." />
 </p>
-<p align="center"><i>The two simulated sections of the <a href="#quick-start">quick start</a>: as given, after the rigid step, and after the non-rigid step.</i></p>
+
+<p align="center">
+    <img width="100%" src="img/reconstruction.png" alt="3D reconstruction. Steps: stack slices, align pairs, separate artefacts, reconstruct volume. Downstream: extract structures, map genes, map cell types, find 3D neighbours." />
+</p>
+
+<sub>MERFISH sections of a mouse brain ([Zhang et al., 2023](https://doi.org/10.1038/s41586-023-06808-9)). The source section and the slices of the input stack were
+displaced on purpose to show what is corrected. "Align densities" shows one of several domains. Scaling is optional in the rigid step. Displacement arrows are enlarged three
+times; support is the matched mass of a cell relative to the mean. "Align pairs" and "Separate artefacts" are schematic; by default, every slice is aligned to its neighbours
+and the next but one. The downstream panels are examples made from the aligned positions, not functions of MANTA; brain regions and cell types were published with the data.
+"Find 3D neighbours" links one cell to its nearest cells in its own and in the two adjacent slices.</sub>
 
 ## How it works
 
