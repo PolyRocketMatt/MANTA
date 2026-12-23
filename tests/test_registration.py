@@ -7,6 +7,7 @@ import pytest
 import scipy.sparse as sp
 
 import manta
+from manta.backend import NumpyBackend, TorchBackend
 from manta.plotting import rigid_trace
 from manta.registration import _image, pairwise_non_rigid
 from manta.registration._common import _channels, _occupied_area
@@ -68,6 +69,24 @@ def test_rigid_skips_passes_without_filled_bins(sections):
     result = manta.align_rigid(a.coords, b.coords, a.embedding, b.embedding, manta.PairwiseConfig(min_bin_points=10_000), verbose=False)
     assert all(h["status"].startswith("skipped") for h in result.history)
     np.testing.assert_array_equal(result.rotation, np.eye(2))
+
+
+def test_rigid_skips_passes_with_fewer_matches_than_a_ransac_sample(moved):
+    """The coarse passes have more than three matches, but fewer than are drawn per trial."""
+    *arguments, _ = moved
+    config = manta.PairwiseConfig(ransac_iter=300)
+    n_matches = [h["n_matches"] for h in manta.align_rigid(*arguments, config, verbose=False).history]
+    assert 3 <= n_matches[0] < n_matches[-1]
+    config = replace(config, ransac_min_samples=n_matches[0] + 1)
+    result = manta.align_rigid(*arguments, config, verbose=False)
+    assert result.history[0] == dict(bin_size=result.history[0]["bin_size"], status="skipped; too few matches", n_matches=n_matches[0])
+    trace = rigid_trace(*arguments, config)
+    assert [p["bin_size"] for p in trace] == [h["bin_size"] for h in result.history if h["status"] == "ok"]
+
+    result = manta.align_rigid(*arguments, replace(config, ransac_min_samples=10_000), verbose=False)
+    assert [h["status"] for h in result.history] == ["skipped; too few matches"] * 3
+    np.testing.assert_array_equal(result.source_transformed, arguments[0])
+    assert rigid_trace(*arguments, replace(config, ransac_min_samples=10_000)) == []
 
 
 # ---------------------------------------------------------------- image objective
@@ -177,3 +196,65 @@ def test_steps_are_silent(sections, fast_config, capfd):
     manta.align_rigid(a.coords, b.coords, a.embedding, b.embedding, config, verbose=False)
     manta.align_non_rigid(a.coords, b.coords, config=config, verbose=False)
     assert capfd.readouterr() == ("", "")
+
+
+def test_rotation_search_turns_the_transformed_source(sections, domain_arguments, fast_config):
+    """The scanned rotation follows the given transform: the start of the fit is a rotation of the transformed source."""
+    a, b = sections
+    posteriors, frequencies, memberships = domain_arguments(sections)
+    source = a.coords @ rotation(90).T
+    linear, translation, starts = rotation(-60), np.array([60.0, -40.0]), {}
+
+    def record(stage, step, lattice, coefficients):
+        starts.setdefault(stage, lattice.transform(source, coefficients))
+
+    result = manta.align_non_rigid(source, b.coords, *posteriors, frequencies, memberships, fast_config(rotation_search=True),
+                                   transform=(linear, translation), callback=record, verbose=False)
+    angle = result.image_history[0]["rotation_scan_angle"]
+    assert angle == pytest.approx(-30, abs=6)
+    transformed = source @ linear.T + translation
+    centre = transformed.mean(0)
+    np.testing.assert_allclose(starts["rotation"], (transformed - centre) @ rotation(angle).T + centre, atol=1e-6)
+    assert np.linalg.norm(result.transform() - a.coords, axis=1).mean() < 120
+
+
+def test_fold_guard_keeps_the_prior_centre(sections, fast_config):
+    """
+    The fold guard stiffens the prior around its centre. The centre is an affine map, which has no bending energy, so the
+    right-hand side of the linear system does not depend on the smoothness.
+    """
+    a, b = sections
+    solved = []
+
+    class RecordingBackend(NumpyBackend):
+        def cholesky(self, matrix):
+            solved.append([matrix])
+            return super().cholesky(matrix)
+
+        def cho_solve(self, factor, right_hand_side):
+            solution = super().cho_solve(factor, right_hand_side)
+            solved[-1] += [right_hand_side, solution]
+            return solution
+
+    source, linear = a.coords @ rotation(60).T, rotation(-60)
+    config = fast_config(fold_threshold=2.0, point_max_iter=1, point_mode="always")          # the guard never accepts
+    result = manta.align_non_rigid(source, b.coords, config=config, transform=(linear, np.zeros(2)), backend=RecordingBackend(), verbose=False)
+    centre = result.lattice.nodes @ (linear - np.eye(2)).T
+    first_system = solved[0][0]
+    assert len(solved) == 8 and np.abs(solved[-1][0]).max() > 50 * np.abs(first_system).max()
+    for system, right_hand_side, solution in solved:
+        current = right_hand_side + (system - first_system) @ centre            # prior term with the smoothness of this retry
+        np.testing.assert_allclose(solution, np.linalg.solve(system, current), atol=1e-4)
+    assert np.linalg.norm(result.transform() - a.coords, axis=1).mean() < 120            # 900 um without the transform
+
+
+@pytest.mark.parametrize("dtype", ["float64", "float32"])
+def test_entropy_of_impossible_correspondences(dtype):
+    """Responsibilities and outlier probabilities of exactly zero do not contribute to the entropy."""
+    source, target = np.array([[0.0, 0.0], [1.0, 0.0], [500.0, 0.0]]), np.array([[0.4, 0.0], [500.0, 0.0], [250.0, 0.0]])
+    arguments = (source, np.ones(3), np.ones((3, 1)), np.ones((3, 1)), np.ones(1), target, 1.0, 1e-3, 0.5, 1e40, 3)
+    reference = NumpyBackend().estep_knn(*arguments, return_pairs=True)
+    statistics = TorchBackend("cpu", dtype).estep_knn(*arguments, return_pairs=True)
+    assert (statistics["responsibilities"] == 0).any() and np.isfinite(reference["entropy"]).all()
+    for name in ("entropy", "outlier_probability", "matched_mass", "matched_sum", "label_noise_mass", "gain"):
+        np.testing.assert_allclose(statistics[name], reference[name], rtol=1e-5, atol=1e-5, err_msg=name)

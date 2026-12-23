@@ -479,31 +479,33 @@ def _rotation_search(
     backend=None,
 ):
     """
-    Exhaustive search over global rotations of the source about its centroid.
+    Exhaustive search over global rotations of the source, moved by the current (affine) field, about its centroid.
 
     The image data term (unit robust weights) is evaluated on a grid of angles (``config.rotation_range``,
-    ``config.rotation_step``, degrees); the field of the best angle (an exact rotation, reproduced by the cubic
-    B-spline) initialises the affine stage. Returns (coefficients, best angle in degrees, energy of every angle).
+    ``config.rotation_step``, degrees); the current field followed by the best rotation (reproduced exactly by the
+    cubic B-spline) initialises the affine stage. Returns (coefficients, best angle in degrees, energy of every angle).
     """
     backend = get_backend(backend)
     n_source, n_target = len(source_coords), len(target_coords)
     pixel_size = sigma / config.pixels_per_sigma
     basis = lattice.basis(source_coords)
-    all_points = np.r_[source_coords, target_coords]
+    moved_source = source_coords + basis @ coefficients
+    all_points = np.r_[moved_source, target_coords]
     extent = float((all_points.max(0) - all_points.min(0)).max())
-    mesh = Mesh.covering([source_coords, target_coords], pixel_size, 4 * sigma + 0.3 * extent)
+    mesh = Mesh.covering([moved_source, target_coords], pixel_size, 4 * sigma + 0.3 * extent)
     device_channel_weights, device_source_channels = backend.asarray(channel_weights), backend.asarray(source_channels)
     target_image = backend.blur(mesh, backend.splat(mesh, target_coords, target_channels), sigma) / pixel_size ** 2 * (
         target_area / n_target
     )
-    centre = source_coords.mean(0)
+    centre = moved_source.mean(0)
     nodes = lattice.nodes
+    moved_nodes = nodes + coefficients
 
     def rotated(angle_degrees):
-        """Coefficients of the current field plus a rotation about the centroid."""
+        """Coefficients of the current field followed by a rotation about the centroid of the moved source."""
         angle = np.deg2rad(angle_degrees)
         rotation = np.array([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]])
-        return coefficients + (nodes - centre) @ rotation.T + centre - nodes
+        return (moved_nodes - centre) @ rotation.T + centre - nodes
 
     angles = np.arange(-config.rotation_range, config.rotation_range + 1e-9, config.rotation_step)
     energies = []

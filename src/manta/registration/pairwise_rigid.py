@@ -159,6 +159,11 @@ def _kabsch_umeyama(
     return rotation, translation, scale
 
 
+def _min_matches(n_dims: int, config: PairwiseConfig) -> int:
+    """Smallest number of matches of a pass that can be fitted: ``n_dims`` + 1, or one RANSAC sample if that is larger."""
+    return max(n_dims + 1, config.ransac_min_samples or 0)
+
+
 @dataclass
 class RansacResult:
     """Transform fitted to the inliers of one pass, the inlier mask and the settings of the search."""
@@ -279,13 +284,9 @@ def align_rigid(
     Returns
     -------
     RigidAlignment
-        ``source_transformed`` are the aligned source positions. Passes with fewer than three matches or without a consistent
-        set of matches are skipped and reported in ``history``; if all are skipped, the transform is the identity.
-
-    Raises
-    ------
-    ValueError
-        If a pass has three or more matches, but fewer than ``config.ransac_min_samples``.
+        ``source_transformed`` are the aligned source positions. Passes with fewer than three matches, with fewer matches
+        than ``config.ransac_min_samples`` or without a consistent set of matches are skipped and reported in ``history``;
+        if all are skipped, the transform is the identity.
 
     Notes
     -----
@@ -319,7 +320,7 @@ def align_rigid(
         source_index, target_index, similarity = _match_bins(source_bins["embedding"], target_bins["embedding"], config)
         n_matches = int(len(source_index))
 
-        if n_matches < n_dims + 1:
+        if n_matches < _min_matches(n_dims, config):
             history.append(
                 {
                     "bin_size": bin_size,

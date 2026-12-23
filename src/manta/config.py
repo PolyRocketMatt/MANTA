@@ -124,7 +124,7 @@ class PairwiseConfig:
     mutual_match : bool
         Keep only pairs of bins that are each other's best match.
     ransac_min_samples : int or None
-        Matches drawn per RANSAC trial. None draws 3.
+        Matches drawn per RANSAC trial. None draws 3. Passes with fewer matches are skipped.
     ransac_iter : int
         Number of RANSAC trials.
     ransac_threshold : float or None

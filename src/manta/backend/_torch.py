@@ -162,6 +162,9 @@ class TorchBackend(Backend):
         log_source_prior = math.log((1.0 - outlier_weight) / n_source) - math.log(2 * math.pi * sigma ** 2)
         log_outlier_density = math.log(outlier_weight / target_area)
 
+        # Offset that keeps the logarithm of a zero probability finite; 1e-300 itself is zero in float32
+        smallest = max(1e-300, torch.finfo(self.dtype).tiny)
+
         # Accumulators
         matched_mass = torch.zeros(n_source, dtype=self.dtype, device=self.device)
         matched_sum = torch.zeros((n_source, 2), dtype=self.dtype, device=self.device)
@@ -191,8 +194,8 @@ class TorchBackend(Backend):
             block_outlier_probability = torch.exp(log_outlier_density - block_log_evidence)
             outlier_probability[block] = block_outlier_probability
             log_evidence[block] = block_log_evidence
-            entropy[block] = (-(responsibilities * torch.log(responsibilities + 1e-300)).sum(1)
-                              - block_outlier_probability * torch.log(block_outlier_probability + 1e-300))
+            entropy[block] = (-(responsibilities * torch.log(responsibilities + smallest)).sum(1)
+                              - block_outlier_probability * torch.log(block_outlier_probability + smallest))
 
             # Scatter the responsibilities onto the source cells
             flat_neighbours, flat_responsibilities = neighbours.reshape(-1), responsibilities.reshape(-1)
