@@ -13,3 +13,7 @@ dist/
 
 # Notebooks are kept locally
 notebooks/
+
+# Agentic/Claude
+.claude/
+AGENTS.md
