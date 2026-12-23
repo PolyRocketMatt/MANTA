@@ -36,7 +36,7 @@ By default everything runs on the CPU, except the NMF: it uses PyTorch, on a GPU
 
 ## Installation
 
-MANTA needs Python 3.14 or newer.
+MANTA needs Python 3.14 or newer. The package is called `manta-spatial`; in Python it is imported as `manta`.
 
 ```bash
 pip install git+https://github.com/PolyRocketMatt/MANTA.git
@@ -45,7 +45,7 @@ pip install git+https://github.com/PolyRocketMatt/MANTA.git
 For interactive figures, add the `plotly` extra:
 
 ```bash
-pip install "manta[plotly] @ git+https://github.com/PolyRocketMatt/MANTA.git"
+pip install "manta-spatial[plotly] @ git+https://github.com/PolyRocketMatt/MANTA.git"
 ```
 
 ## Quick start

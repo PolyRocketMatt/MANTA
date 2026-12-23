@@ -17,6 +17,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `auto_deformation_scale` failed when a backend or a callback was passed, and ignored `transform`.
 - `RepresentationConfig.dtype` and `PairwiseConfig.point_sigma_min` could not be set in the constructor.
 - The rigid alignment failed if no bin contained enough cells. Such a pass is now skipped.
+- The rigid alignment failed if `ransac_min_samples` was larger than the number of matches of a pass. Such a pass is now skipped.
+- `rotation_search` together with `transform` added the rotation to the transform instead of applying it afterwards. The result was no rotation.
+- In single precision, the PyTorch backend could return NaN as the match entropy.
 
 ### Changed
 
@@ -25,6 +28,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Defaults are defined once, in `manta.config`. All seeds in the configurations are 42, and the NMF solver is `"online"` everywhere.
 - `JointRepresentation.normalized_input` defaults to `False`, as in `RepresentationConfig`.
 - Progress is shown by default, also in `reconstruct`. `verbose=False` is silent in every function.
+- The package is called `manta-spatial`, because `manta` is taken on PyPI. The import name stays `manta`. If an older version is installed, remove it
+  first with `pip uninstall manta`.
 - PyTorch, AnnData, tqdm and joblib are requirements.
 - Public names are written out; see [Renamed](#renamed).
 - The plotting functions are available in `manta.plotting` only, no longer directly in `manta`.
