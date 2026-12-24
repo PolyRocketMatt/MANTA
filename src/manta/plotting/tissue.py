@@ -1,13 +1,8 @@
 """Reconstructed tissue in three dimensions: densities of cells inside a glass hull, cut by planes, with surfaces around structures.
 
-:class:`Tissue3D` holds the cells. Everything that is given per cell (labels, values, colours, opacities) refers to the cells in the order of the
-sections, also after :meth:`Tissue3D.mirrored`. A picture takes three steps:
-
->>> tissue = Tissue3D.from_reconstruction(reconstruction)                 # or Tissue3D.from_sections(coords_per_section, z)
+>>> tissue = Tissue3D.from_reconstruction(reconstruction)
 >>> colors, opacity = cell_style(labels=regions)
 >>> tissue.render(colors, opacity, cut=Plane.across("z", 2500.0)).save("cut.png")
-
-The functions in :mod:`manta.plotting.tissue_figures` choose the colours, put such pictures into figures and make animations of them.
 """
 from __future__ import annotations
 
@@ -28,23 +23,22 @@ from ._theme import get_theme
 
 __all__ = ["Tissue3D", "Plane", "Surface"]
 
-LATERAL = (-1.0, 0.32, -0.42)                               # from the side, slightly from above and from the first section
-LIGHT = (-0.35, 0.9, 0.55)                                  # direction towards the light: right, up and towards the viewer
-ABSORPTION = 11.0                                           # optical depth of the tissue for the light
+LATERAL = (-1.0, 0.32, -0.42)                               # default view, from the side
+LIGHT = (-0.35, 0.9, 0.55)                                  # to the right, up and towards the viewer
+ABSORPTION = 11.0
 GLASS = "#aab3c0"
 FRONT_GLASS = dict(face=0.03, rim=0.55, power=2.6, gloss=0.05)
 BACK_GLASS = dict(face=0.07, rim=0.25, power=2.0)
 
-PLANE, PLANE_LINE = "#6f8fb5", "#27405f"                    # planes, and where they meet the tissue
-CUT_DEPTH = 3.5                                             # voxels behind a cut in which the cells keep their colour
-MUTED = "#d9dbe0"                                           # what the colours of the other cells of a cut tissue are mixed with
+PLANE, PLANE_LINE, MUTED = "#6f8fb5", "#27405f", "#d9dbe0"
+BORDER, SECTION, CUT_DEPTH = 3.0, 3.0, 3.5                  # in voxels: around the tissue, thickness of a section, coloured part behind a cut
 
 
 @dataclass
 class _View:
-    """What all pictures of a tissue with one camera and one cut share; the hull is added when it is first needed."""
+    """What pictures with one camera and one cut share."""
     light: np.ndarray
-    glass: tuple[np.ndarray, np.ndarray] | None = None      # front and back layer
+    glass: tuple[np.ndarray, np.ndarray] | None = None
 
 
 @dataclass(eq=False)
@@ -59,7 +53,7 @@ class Surface:
     color : str
         Colour of the surface.
     solid : bool
-        Opaque body instead of glass. It hides the cells and is paler where it is far from the viewer.
+        Opaque body instead of glass; it hides the cells.
     opacity : float
         Opacity of the glass where it faces the viewer.
     """
@@ -69,7 +63,7 @@ class Surface:
     opacity: float = 0.12
 
     def layers(self, camera: Camera, volume: Volume, n_jobs: int | None = None) -> tuple[np.ndarray, np.ndarray | None]:
-        """Parts in front of and behind the cells, as linear colour times opacity, and opacity."""
+        """Parts in front of and behind the cells."""
         hull, color = Hull(camera, volume, self.distance, n_jobs=n_jobs), to_linear(to_rgb(self.color))
         if self.solid:
             return hull.solid(color, 0.25 * color + 0.75 * to_linear(to_rgb(MUTED))), None
@@ -78,16 +72,18 @@ class Surface:
 
 class Tissue3D:
     """
-    Cells in three dimensions, with the volume and the hull that all pictures of them share.
+    Cells in three dimensions, and pictures of them.
+
+    Labels, values, colours and opacities are given per cell, also for a tissue made by :meth:`mirrored`.
 
     Parameters
     ----------
     points : (n_cells, 3) array
         Positions; the second column points upwards in the picture.
     cell_radius : float, optional
-        Radius of a cell in the picture, in the unit of the positions (default: 1/1500 of the largest extent).
+        Radius of a cell in the picture, in the unit of the positions (default: from the extent).
     voxel_size : float, optional
-        Resolution of the hull and of the light (default: 1/280 of the largest extent).
+        Resolution of the hull and of the light (default: from the extent).
     hull_smoothness, hull_margin : float
         Blur of the hull, and its distance from the tissue, in voxels.
 
@@ -100,13 +96,7 @@ class Tissue3D:
     in_tissue : (n_points,) bool array
         False for debris apart from the tissue, which is not drawn.
     cells : (n_points,) int array
-        Cell that every point shows. A mirrored tissue shows cells twice.
-
-    Examples
-    --------
-    >>> tissue = Tissue3D.from_sections([reconstruction.aligned(k) for k in range(n_sections)], reconstruction.stack.z)
-    >>> colors, opacity = cell_style(labels=regions, highlight=["Striatum"])
-    >>> tissue.render(colors, opacity, width=3000).save("striatum.png")
+        Cell that every point shows.
     """
 
     def __init__(self, points, cell_radius: float | None = None, voxel_size: float | None = None, hull_smoothness: float = 3.0,
@@ -125,20 +115,7 @@ class Tissue3D:
 
     @classmethod
     def from_reconstruction(cls, reconstruction, **kwargs) -> "Tissue3D":
-        """
-        Tissue from the output of :func:`manta.reconstruct`.
-
-        Parameters
-        ----------
-        reconstruction : Reconstruction
-            Aligned stack.
-        **kwargs
-            Further arguments of :meth:`from_sections`.
-
-        Returns
-        -------
-        Tissue3D
-        """
+        """Tissue from the output of :func:`manta.reconstruct`. ``kwargs`` are passed to :meth:`from_sections`."""
         sections = range(len(reconstruction.slices))
         return cls.from_sections([reconstruction.aligned(k) for k in sections], [reconstruction.slices[k].z for k in sections], **kwargs)
 
@@ -146,19 +123,18 @@ class Tissue3D:
     def from_sections(cls, coords_per_section: Sequence, z, next_coords: Sequence | None = None, previous_coords: Sequence | None = None,
                       seed: int = 0, **kwargs) -> "Tissue3D":
         """
-        Tissue from aligned sections. Every section fills the space halfway to its neighbours, so that no gaps are seen between them.
+        Tissue from aligned sections, each of which fills the space halfway to its neighbours.
 
-        The depth of a cell within its section is not measured. It is drawn at random and serves the display only.
+        The depth of a cell within its section is not measured. It is drawn at random, for the display only.
 
         Parameters
         ----------
         coords_per_section : list of (n_cells, 2) arrays
-            Aligned positions, e.g. ``[reconstruction.aligned(k) for k in range(n_sections)]``.
+            Aligned positions.
         z : (n_sections,) array
             Positions of the sections along the cutting axis, strictly increasing.
         next_coords, previous_coords : list of (n_cells, 2) arrays, optional
-            Where the cells of every section lie in the section after and before it, for example from the pairwise registrations. A cell then
-            moves towards that place with its depth, which makes the outline continuous between the sections.
+            Where the cells of every section lie in the section after and before it. A cell moves towards that place with its depth.
         seed : int
             Seed of the depths.
         **kwargs
@@ -178,7 +154,8 @@ class Tissue3D:
         section, own = np.repeat(np.arange(len(z)), counts), np.concatenate(coords)
         gaps = np.diff(z) if len(z) > 1 else np.array([median_spacing(own)])
         after, before = np.r_[gaps, gaps[-1]][section], np.r_[gaps[0], gaps][section]
-        share = np.random.default_rng(seed).uniform(-0.5, 0.5, len(own))                 # of the way to the next (> 0) or previous (< 0) section
+        # share of the way to the next (> 0) or the previous section (< 0)
+        share = np.random.default_rng(seed).uniform(-0.5, 0.5, len(own))
         position = own.copy()
         for neighbours, side in ((next_coords, share > 0), (previous_coords, share < 0)):
             if neighbours is not None:
@@ -188,12 +165,21 @@ class Tissue3D:
                 position[side] += np.abs(share[side, None]) * (other[side] - own[side])
         return cls(np.c_[position, z[section] + share * np.where(share > 0, after, before)], **kwargs)
 
+    @property
+    def section_thickness(self) -> float:
+        """Thickness of a virtual section, unless another one is given."""
+        return SECTION * self.volume.voxel_size
+
+    @property
+    def _border(self) -> float:
+        return BORDER * self.volume.voxel_size
+
     def _per_point(self, values, name: str) -> np.ndarray:
-        """Values of the cells, or already of the points, for every point."""
+        """Values of the cells for every point."""
         values = np.asarray(values)
-        if len(values) not in (len(self.points), self._n_cells):
+        if len(values) != self._n_cells:
             raise ValueError(f"{name} has {len(values)} entries for {self._n_cells} cells")
-        return values if len(values) == len(self.points) else values[self.cells]
+        return values[self.cells]
 
     # ---------------------------------------------------------------- derived tissues and quantities
     def mirrored(self, plane: Plane | None = None) -> "Tissue3D":
@@ -208,7 +194,6 @@ class Tissue3D:
         Returns
         -------
         Tissue3D
-            Takes the same labels, values and colours per cell as this one.
         """
         plane = Plane.across("x", 0.0) if plane is None else plane
         kept = np.flatnonzero(self.in_tissue & (plane.distance(self.points) <= 0))
@@ -248,7 +233,7 @@ class Tissue3D:
         Parameters
         ----------
         weights : (n_cells,) array, optional
-            Weight of every cell; a bool array selects cells (default: 1).
+            Weight of every cell; a bool array selects cells (default: 1). Cells with NaN are left out.
         smoothness : float
             Standard deviation of the blur in voxels.
 
@@ -257,8 +242,12 @@ class Tissue3D:
         array
             Weight per voxel. Read it at any place with ``tissue.volume.sample(field, points)``.
         """
-        weights = None if weights is None else self._per_point(weights, "weights")
-        return gaussian_filter(self.volume.splat(self.points, weights), smoothness)
+        return self._density(np.ones(len(self.points)) if weights is None else self._per_point(np.asarray(weights, float), "weights"), smoothness)
+
+    def _density(self, weights: np.ndarray, smoothness: float) -> np.ndarray:
+        """Blurred sum of the weights of the points, without those that are NaN."""
+        known = np.isfinite(weights)
+        return gaussian_filter(self.volume.splat(self.points[known], weights[known]), smoothness)
 
     def smooth(self, values, smoothness: float = 2.0, where=None) -> np.ndarray:
         """
@@ -276,11 +265,12 @@ class Tissue3D:
         Returns
         -------
         (n_cells,) array
-            NaN where no averaged cell is near, and for cells that a mirrored tissue does not show.
+            NaN where no averaged cell is near, and for cells that are not shown.
         """
         values = self._per_point(np.asarray(values, float), "values")
-        used = np.isfinite(values) if where is None else np.isfinite(values) & self._per_point(where, "where").astype(bool)
-        total, count = (gaussian_filter(self.volume.splat(self.points[used], w), smoothness) for w in (values[used], None))
+        if where is not None:
+            values = np.where(self._per_point(where, "where"), values, np.nan)
+        total, count = self._density(values, smoothness), self._density(np.where(np.isfinite(values), 1.0, np.nan), smoothness)
         near = self.volume.sample(count, self.points)
         mean = np.divide(self.volume.sample(total, self.points), near, out=np.full(len(near), np.nan), where=near > 1e-4)
         result = np.full(self._n_cells, np.nan)
@@ -295,15 +285,15 @@ class Tissue3D:
         Parameters
         ----------
         weights : (n_cells,) array
-            Cells to enclose (bool), or non-negative weights such as the expression of a gene.
+            Cells to enclose (bool), or non-negative weights such as the expression of a gene. Cells with NaN are left out.
         color : str, optional
             Colour (default: the accent of the theme).
         enclose : float
-            Share of the weight inside the surface, 0..1. Small values keep only the densest places.
+            Share of the weight inside the surface; the densest places come first.
         smoothness : float
             Blur of the density in voxels.
         closing : int
-            Gaps of up to twice this many voxels are closed and cavities are filled, for example the inside of a ventricle.
+            Close gaps of up to twice this many voxels, and fill cavities such as the inside of a ventricle.
         min_size : int
             Smaller parts, in voxels, are left out.
         solid, opacity : see :class:`Surface`
@@ -313,13 +303,13 @@ class Tissue3D:
         Surface
             The surface follows the density of the cells; it is not the measured border of an anatomical structure.
         """
-        weights = self._per_point(np.asarray(weights, float), "weights") * self.in_tissue
-        if (weights < 0).any() or not weights.any():
+        weights = np.where(self.in_tissue, self._per_point(np.asarray(weights, float), "weights"), np.nan)
+        if (weights < 0).any() or not (weights > 0).any():
             raise ValueError("weights must not be negative, and some must be positive")
         if not 0 < enclose <= 1:
             raise ValueError("enclose must lie between 0 and 1")
-        density = self.field(weights, smoothness)
-        used = np.flatnonzero(weights)
+        density = self._density(weights, smoothness)
+        used = np.flatnonzero(weights > 0)
         level = self.volume.sample(density, self.points[used])
         order = np.argsort(-level)
         share = np.cumsum(weights[used][order])
@@ -352,7 +342,7 @@ class Tissue3D:
         planes : sequence of Plane
             Planes that must fit into the picture as well.
         offsets : (n_points, 3) array, optional
-            Displacement of the cells, see :meth:`slab_offsets`.
+            See :meth:`slab_offsets`.
 
         Returns
         -------
@@ -360,20 +350,30 @@ class Tissue3D:
         """
         points = (self.points if offsets is None else self.points + offsets)[self.in_tissue]
         points = points[::max(len(points) // 100_000, 1)]
-        border = 3 * self.volume.voxel_size
         corners = []
         for plane in planes:
             across, frame = np.stack(plane.axes), self._plane_frame(plane)
             corners.append(plane.point + np.array([[x, y] for x in frame[:, 0] for y in frame[:, 1]]) @ across)
-        return Camera(np.concatenate([points, points + border, points - border, *corners]), view, width, perspective)
+        return Camera(np.concatenate([points, points + self._border, points - self._border, *corners]), view, width, perspective)
+
+    def turntable_camera(self, view=LATERAL, width: int = 1600, perspective: float = 0.12) -> Camera:
+        """Camera that shows the whole tissue from every direction about the vertical axis, see :meth:`Camera.turned`."""
+        points = self.points[self.in_tissue]
+        low, high = points.min(0), points.max(0)
+        centre = (low + high) / 2
+        radius = np.linalg.norm((points - centre)[:, [0, 2]], axis=1).max() + self._border
+        angles = np.linspace(0, 2 * np.pi, 72, endpoint=False)
+        circle = np.c_[centre[0] + radius * np.cos(angles), np.zeros(72), centre[2] + radius * np.sin(angles)]
+        lowest, highest = [0, low[1] - self._border, 0], [0, high[1] + self._border, 0]
+        return Camera(np.concatenate([circle + lowest, circle + highest]), view, width, perspective)
 
     def _plane_frame(self, plane: Plane) -> np.ndarray:
-        """Lowest and highest coordinates (2, 2) of the drawn part of a plane: the tissue that it cuts, or all if it cuts none, with a border."""
+        """Lowest and highest coordinates (2, 2) of the drawn part of a plane."""
         points = self.points[self.in_tissue]
         near = np.abs(plane.distance(points)) < 2 * self.volume.voxel_size
         position = plane.coordinates(points[near] if near.any() else points)
         low, high = position.min(0), position.max(0)
-        border = 0.08 * (high - low).max() + 3 * self.volume.voxel_size
+        border = 0.08 * (high - low).max() + self._border
         return np.array([low - border, high + border])
 
     def render(self, colors, opacity=0.8, radius=None, view=LATERAL, width: int = 1600, cut: Plane | Sequence[Plane] | None = None,
@@ -388,33 +388,33 @@ class Tissue3D:
         colors : (n_cells, 3) array or colour
             sRGB values in 0..1.
         opacity : (n_cells,) array or float
-            Opacity of every cell. Around 0.02 many cells add up to a haze; close to 1 only the surface is seen.
+            Around 0.02 many cells add up to a haze; close to 1 only the surface is seen.
         radius : (n_cells,) array or float, optional
-            Radii in the unit of the positions (default: ``cell_radius``).
+            In the unit of the positions (default: ``cell_radius``).
         view : (float, float, float)
             Direction from the tissue to the viewer.
         width : int
-            Width in pixels; the height follows from the tissue.
+            In pixels; the height follows from the tissue.
         cut : Plane or sequence of Plane, optional
-            Remove the tissue in front of the plane, or the corner in front of all planes. The cut faces keep their colours and are not shaded.
+            Remove the tissue in front of the plane, or the corner in front of all planes.
         show_planes : bool
-            Draw the planes of ``cut``. They are hidden where tissue lies in front of them.
+            Draw the planes of ``cut``.
         muted : float
-            Paleness of the cells of a cut tissue that are not at the cut, 0..1.
+            Paleness of the cells that are not at the cut, 0..1.
         surfaces : sequence of Surface
-            Surfaces around structures, see :meth:`surface`. ``cut`` does not change them.
+            See :meth:`surface`. ``cut`` does not change them.
         offsets : (n_points, 3) array, optional
-            Displacement of the cells, see :meth:`slab_offsets`. The hull is left out; it cannot be combined with ``cut`` or ``surfaces``.
+            See :meth:`slab_offsets`. The hull is left out. Cannot be combined with ``cut`` or ``surfaces``.
         hull : bool
-            Draw the glass hull. It also shows the outline of what ``cut`` removes.
+            Draw the glass hull of the uncut tissue.
         shading : float
             Darkness of tissue that the light does not reach, 0..1.
         grain : float
-            Random difference in brightness between cells, which keeps them apart where they have one colour.
+            Random difference in brightness between cells.
         perspective : float
             See :meth:`camera`.
         camera : Camera, optional
-            Camera to use instead of ``view``, ``width`` and ``perspective``, for example to keep the scale in a series of pictures.
+            Replaces ``view``, ``width`` and ``perspective``.
         background : str, optional
             Colour of the background (default: transparent).
         supersampling : int
@@ -427,27 +427,27 @@ class Tissue3D:
         PIL.Image.Image
             RGBA, or RGB with a ``background``.
         """
-        n, planes = len(self.points), as_planes(cut)
+        planes = as_planes(cut)
         if offsets is not None:
             if planes or surfaces:
                 raise ValueError("offsets cannot be combined with cut or surfaces")
-            offsets, hull = self._per_point(offsets, "offsets"), False
+            if np.shape(offsets) != self.points.shape:
+                raise ValueError(f"offsets must have shape {self.points.shape}")
+            hull = False
         color, alpha, size = self._style(colors, opacity, radius)
         camera = camera or self.camera(view, width, perspective, planes if show_planes else (), offsets)
         shared = self._view(camera, planes, hull, n_jobs)
-        shaded = np.ones(n, bool)
+        at_cut = np.zeros(len(self.points), bool)
         if planes:
-            removed = removed_depth(self.points, planes)
-            # distance to the cut faces for cells beside the corner: the planes behind which a cell lies count together
             behind = np.linalg.norm([np.maximum(-plane.distance(self.points), 0) for plane in planes], axis=0)
-            shaded = behind > CUT_DEPTH * self.volume.voxel_size
-            alpha = np.where(removed > 0, 0.0, alpha)
-            color = np.where(shaded[:, None], (1 - muted) * color + muted * to_linear(to_rgb(MUTED)), color)
+            at_cut = behind <= CUT_DEPTH * self.volume.voxel_size
+            alpha = np.where(removed_depth(self.points, planes) > 0, 0.0, alpha)
+            color = np.where(at_cut[:, None], color, (1 - muted) * color + muted * to_linear(to_rgb(MUTED)))
         drawn = np.flatnonzero(alpha > 0)
-        color = color[drawn] * self._brightness(drawn, shaded, shared.light, shading, grain)[:, None]
+        color = color[drawn] * self._brightness(drawn, at_cut, shared.light, shading, grain)[:, None]
         points = self.points[drawn] if offsets is None else self.points[drawn] + offsets[drawn]
         image = composite_cells(camera, points, color, alpha[drawn], size[drawn], supersampling, n_jobs)
-        fronts, backs = [], []                                                          # from the cells outwards
+        fronts, backs = [], []
         for surface in surfaces:
             front, back = surface.layers(camera, self.volume, n_jobs)
             fronts.append(front)
@@ -468,7 +468,7 @@ class Tissue3D:
         return _finished(image, background)
 
     def render_section(self, plane: Plane, colors, opacity=0.8, radius=None, thickness: float | None = None, soft: bool = False,
-                       width: int | None = 1600, hull: bool = False, camera: Camera | None = None, background: str | None = None,
+                       width: int = 1600, hull: bool = False, camera: Camera | None = None, background: str | None = None,
                        supersampling: int = 2, n_jobs: int | None = None) -> Image.Image:
         """
         Flat picture of the cells near a plane: a virtual section in any direction.
@@ -480,15 +480,15 @@ class Tissue3D:
         colors, opacity, radius : see :meth:`render`
             Style of the cells.
         thickness : float, optional
-            Thickness of the section (default: 3 voxels).
+            Default: :attr:`section_thickness`.
         soft : bool
-            Let the cells fade out with their distance from the plane, so that a moving section changes without steps.
+            Let the cells fade out with their distance from the plane.
         width : int
-            Width in pixels.
+            In pixels.
         hull : bool
-            Draw the glass hull of the whole tissue around the section, with the width of the tissue.
+            Draw the glass hull of the whole tissue around the section.
         camera : Camera, optional
-            Camera to use instead (default: see :meth:`section_camera`).
+            Replaces ``width`` (default: :meth:`section_camera`).
         background, supersampling, n_jobs : see :meth:`render`
 
         Returns
@@ -496,7 +496,7 @@ class Tissue3D:
         PIL.Image.Image
             RGBA, or RGB with a ``background``.
         """
-        thickness = 3 * self.volume.voxel_size if thickness is None else thickness
+        thickness = self.section_thickness if thickness is None else thickness
         color, alpha, size = self._style(colors, opacity, radius)
         distance = np.abs(plane.distance(self.points))
         if soft:
@@ -515,21 +515,9 @@ class Tissue3D:
 
     def section_camera(self, plane: Plane, width: int = 1600, thickness: float | None = None) -> Camera:
         """
-        Camera of :meth:`render_section`: a parallel projection along the normal of the plane.
+        Parallel projection along the normal of a plane.
 
-        Parameters
-        ----------
-        plane : Plane
-            The section.
-        width : int
-            Width of the picture in pixels.
-        thickness : float, optional
-            Fit the picture to the cells of a section of this thickness (default: to the whole tissue).
-
-        Returns
-        -------
-        Camera
-            ``camera.pixel_size`` is the size of a pixel in the unit of the positions.
+        It fits a section of the given ``thickness``, or the whole tissue. ``pixel_size`` of the camera is in the unit of the positions.
         """
         if thickness is None:
             return self.camera(plane.normal, width, perspective=0.0)
@@ -549,7 +537,7 @@ class Tissue3D:
         return to_linear(color), alpha * self.in_tissue, size
 
     def _view(self, camera: Camera, planes: tuple[Plane, ...], hull: bool, n_jobs: int | None) -> _View:
-        """Light and glass for a camera and a cut. The last ones are kept, as several pictures often share them."""
+        """Light and glass for a camera and a cut; the last ones are kept."""
         key = camera.key, planes
         if self._last_view is None or self._last_view[0] != key:
             direction = LIGHT[0] * camera.right + LIGHT[1] * camera.up + LIGHT[2] * camera.view
@@ -560,21 +548,19 @@ class Tissue3D:
             shared.glass = surface.layer(0, color, **FRONT_GLASS), surface.layer(1, color, **BACK_GLASS)
         return shared
 
-    def _brightness(self, drawn: np.ndarray, shaded: np.ndarray, light: np.ndarray, shading: float, grain: float) -> np.ndarray:
-        """Brightness of the points ``drawn``: the light that reaches those that are ``shaded``, and the grain."""
+    def _brightness(self, drawn: np.ndarray, at_cut: np.ndarray, light: np.ndarray, shading: float, grain: float) -> np.ndarray:
+        """Light that reaches the points ``drawn``, times their grain. Points at the cut are fully lit."""
         brightness = np.ones(len(drawn))
         if shading > 0:
-            lit = shaded[drawn]
-            brightness[lit] = 1 - shading * (1 - self.volume.sample(light, self.points[drawn[lit]]))
-        # the grain belongs to the point, so that it stays the same in all pictures
+            shaded = ~at_cut[drawn]
+            brightness[shaded] = 1 - shading * (1 - self.volume.sample(light, self.points[drawn[shaded]]))
+        # drawn for all points, so that a point has the same grain in every picture
         return brightness * (1 + grain * np.random.default_rng(1).uniform(-1, 1, len(self.points))[drawn])
 
 
 def as_planes(cut: Plane | Sequence[Plane] | None) -> tuple[Plane, ...]:
-    """One plane, several or none as a tuple."""
     return () if cut is None else (cut,) if isinstance(cut, Plane) else tuple(cut)
 
 
 def _finished(layer: np.ndarray, background: str | None) -> Image.Image:
-    """Picture with a transparent or a coloured background."""
     return Image.fromarray(transparent_image(layer) if background is None else opaque_image(layer, to_linear(to_rgb(background))))

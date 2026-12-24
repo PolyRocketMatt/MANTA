@@ -1,6 +1,6 @@
-"""Renderer of cells in three dimensions: translucent discs composited in depth order, light dimmed by the tissue, glass surfaces and planes.
+"""Renderer of cells in three dimensions: translucent discs, light, glass surfaces and planes.
 
-Colours are linear RGB inside the renderer. World axes are x, y (up) and z; all lengths are in the units of the coordinates.
+Colours are linear RGB, and layers hold colour times opacity, and opacity. The world axis y points up.
 """
 from __future__ import annotations
 
@@ -33,13 +33,12 @@ def to_srgb(color) -> np.ndarray:
 
 
 def _in_threads(task: Callable, items: Iterable, n_jobs: int | None) -> None:
-    """Call ``task`` for every item, with ``n_jobs`` threads (default: all CPUs that this process may use)."""
+    """Call ``task`` for every item, by default with all CPUs that this process may use."""
     with ThreadPoolExecutor(n_jobs or os.process_cpu_count() or 1) as pool:
         list(pool.map(task, items))
 
 
 def _unit(vector) -> np.ndarray:
-    """``vector`` with length 1."""
     vector = np.asarray(vector, float)
     length = np.linalg.norm(vector)
     if not length > 0:
@@ -48,7 +47,7 @@ def _unit(vector) -> np.ndarray:
 
 
 def _image_axes(view: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Unit vectors to the right and upwards for a viewer in the direction ``view``: y points up, or, seen along y, the first section."""
+    """Unit vectors to the right and upwards for a viewer in the direction ``view``; seen along y, the first section is at the top."""
     vertical = np.array([0.0, 1.0, 0.0]) if abs(view[1]) < 0.999 else np.array([0.0, 0.0, -np.sign(view[1])])
     right = _unit(np.cross(vertical, view))
     return right, np.cross(view, right)
@@ -69,8 +68,8 @@ class Plane:
 
     Examples
     --------
-    >>> Plane.across("z", 2500.0)                     # parallel to the sections
-    >>> Plane.tilted(45, point=(0, 600, 7000))        # halfway between a horizontal cut and a section
+    >>> Plane.across("z", 2500.0)
+    >>> Plane.tilted(45, point=(0, 600, 7000))
     """
     normal: tuple[float, float, float]
     point: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -137,7 +136,7 @@ def axis_index(axis: int | str) -> int:
 
 
 def removed_depth(points, planes: Sequence[Plane]) -> np.ndarray:
-    """Distance of points to the border of the removed corner, positive for removed points: those in front of all planes."""
+    """Distance to the border of the corner in front of all planes, positive inside the corner."""
     return np.min([plane.distance(points) for plane in planes], axis=0)
 
 
@@ -186,11 +185,11 @@ class Camera:
 
     @property
     def key(self) -> tuple:
-        """Values that are equal for two cameras which give the same picture."""
+        """Equal for two cameras that give the same picture."""
         return (*self.view, *self.centre, *self._middle, self.distance, self.pixel_size, self.width, self.height)
 
     def turned(self, view) -> "Camera":
-        """Camera with the same size, scale and centre that looks from another direction, for a series of pictures."""
+        """Camera with the same size, scale and centre that looks from another direction."""
         camera = copy.copy(self)
         camera.view = _unit(view)
         camera.right, camera.up = _image_axes(camera.view)
@@ -203,30 +202,19 @@ class Camera:
         return origin, (self.unproject(x, y, self.reach) - origin) / self.reach
 
     def _image_plane(self, points):
-        """Positions in the image plane, in units of the coordinates, and the distance towards the viewer."""
+        """Positions in the image plane, in the unit of the coordinates, and towards the viewer."""
         relative = np.asarray(points, float) - self.centre
         near = relative @ self.view
         factor = 1.0 if np.isinf(self.distance) else self.distance / (self.distance - near)
         return (relative @ self.right) * factor, (relative @ self.up) * factor, near
 
     def project(self, points) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """
-        Pixel positions of points.
-
-        Parameters
-        ----------
-        points : (n_points, 3) array
-
-        Returns
-        -------
-        x, y, near : (n_points,) arrays
-            Column and row in pixels (row 0 at the top), and the position towards the viewer.
-        """
+        """Column and row in pixels (row 0 at the top) of (n_points, 3) points, and their position towards the viewer."""
         x, y, near = self._image_plane(np.atleast_2d(points))
         return (x - self._middle[0]) / self.pixel_size + self.width / 2, self.height / 2 - (y - self._middle[1]) / self.pixel_size, near
 
     def unproject(self, x, y, near) -> np.ndarray:
-        """Points that appear at the given pixel positions, at the given positions towards the viewer."""
+        """Inverse of :meth:`project`."""
         factor = 1.0 if np.isinf(self.distance) else (self.distance - near) / self.distance
         across = ((x - self.width / 2) * self.pixel_size + self._middle[0]) * factor
         upwards = ((self.height / 2 - y) * self.pixel_size + self._middle[1]) * factor
@@ -236,17 +224,13 @@ class Camera:
 
 # ---------------------------------------------------------------- cells
 def _stable_order(keys: np.ndarray) -> np.ndarray:
-    """Indices that sort non-negative 32-bit integers and keep the order of equal ones; two radix passes."""
+    """Stable argsort of non-negative 32-bit integers in two radix passes."""
     order = np.argsort((keys & 0xFFFF).astype(np.uint16), kind="stable")
     return order[np.argsort((keys[order] >> 16).astype(np.uint16), kind="stable")]
 
 
 def _composite_rows(x, y, colors, opacity, radius, first, last, width):
-    """
-    Composite the rows ``first`` to ``last`` (exclusive). The points are sorted from front to back.
-
-    Returns the pixels that are covered, their colour times opacity, and their opacity.
-    """
+    """Covered pixels in the rows ``first`` to ``last`` (exclusive), their colour times opacity, and opacity, for points sorted from front to back."""
     left, right = np.maximum(np.ceil(x - radius - 0.5), 0).astype(np.int64), np.minimum(np.floor(x + radius - 0.5), width - 1).astype(np.int64)
     top, bottom = np.maximum(np.ceil(y - radius - 0.5), first).astype(np.int64), np.minimum(np.floor(y + radius - 0.5), last - 1).astype(np.int64)
     columns = np.maximum(right - left + 1, 0)
@@ -259,14 +243,14 @@ def _composite_rows(x, y, colors, opacity, radius, first, last, width):
     distance = ((column + 0.5 - x[point]) ** 2 + (row + 0.5 - y[point]) ** 2) / radius[point] ** 2
     inside = distance < 1
     point, pixel = point[inside], ((row - first) * width + column)[inside]
-    alpha = np.minimum(opacity[point] * np.minimum(1.0, 2.2 * (1 - distance[inside])), 0.999)      # flat core with a soft rim
+    alpha = np.minimum(opacity[point] * np.minimum(1.0, 2.2 * (1 - distance[inside])), 0.999)
     order = _stable_order(pixel)
     point, pixel, alpha = point[order], pixel[order], alpha[order].astype(float)
     starts = np.flatnonzero(np.r_[True, pixel[1:] != pixel[:-1]]) if len(pixel) else np.zeros(0, np.int64)
     if not len(starts):
         return np.zeros(0, np.int64), np.zeros((0, 3), np.float32), np.zeros(0, np.float32)
     passed = np.log1p(-alpha)
-    before = np.cumsum(passed) - passed                                                             # log transmittance in front of every fragment
+    before = np.cumsum(passed) - passed
     before -= np.repeat(before[starts], np.diff(np.r_[starts, len(pixel)]))
     weight = np.exp(before) * alpha
     color = np.stack([np.add.reduceat(weight * colors[point, channel], starts) for channel in range(3)], 1)
@@ -277,22 +261,7 @@ def composite_cells(camera: Camera, points, colors, opacity, radius, supersampli
     """
     Image of translucent discs, each one in front of those that are farther away.
 
-    Parameters
-    ----------
-    camera : Camera
-    points : (n_cells, 3) array
-    colors : (n_cells, 3) array
-        Linear RGB.
-    opacity, radius : (n_cells,) arrays
-    supersampling : int
-        Pixels per image pixel along each axis that are averaged.
-    n_jobs : int, optional
-        Threads (default: all available CPUs). The image does not depend on it.
-
-    Returns
-    -------
-    (height, width, 4) array
-        Linear colour times opacity, and opacity.
+    ``supersampling`` pixels along each axis are averaged. The image does not depend on ``n_jobs``.
     """
     height, width = camera.height * supersampling, camera.width * supersampling
     image = np.zeros((height * width, 4), np.float32)
@@ -324,24 +293,13 @@ def composite_cells(camera: Camera, points, colors, opacity, radius, supersampli
 
 # ---------------------------------------------------------------- tissue volume
 class Grid:
-    """
-    Regular grid of voxels.
-
-    Parameters
-    ----------
-    lower : (3,) array
-        Corner of the first voxel.
-    voxel_size : float
-        Side of a voxel.
-    shape : (int, int, int)
-        Number of voxels along every axis.
-    """
+    """Cubic voxels, starting at the corner ``lower``."""
 
     def __init__(self, lower, voxel_size: float, shape):
         self.lower, self.voxel_size, self.shape = np.asarray(lower, float), float(voxel_size), tuple(int(n) for n in shape)
 
     def splat(self, points, weights=None) -> np.ndarray:
-        """Number of points in every voxel, or the sum of their weights; points outside the grid are left out."""
+        """Number of points in every voxel, or the sum of their weights. Points outside the grid are left out."""
         index = np.floor((np.asarray(points, float) - self.lower) / self.voxel_size).astype(np.int64)
         inside = ((index >= 0) & (index < self.shape)).all(1)
         flat = np.ravel_multi_index(tuple(index[inside].T), self.shape)
@@ -356,30 +314,19 @@ class Grid:
 
 class Volume(Grid):
     """
-    Cell density on a grid, and the closed surface around the tissue.
-
-    Parameters
-    ----------
-    points : (n_cells, 3) array
-        Positions of the cells.
-    voxel_size : float, optional
-        Side of a voxel (default: 1/280 of the largest extent).
-    smoothness : float
-        Blur of the hull in voxels.
-    margin : float
-        Distance between the tissue and the hull in voxels.
+    Cell density on a grid, and the closed surface around the tissue. ``smoothness`` and ``margin`` of the surface are in voxels.
 
     Attributes
     ----------
     density : array
         Cell density; 1 is typical of the tissue.
     hull : array
-        Distance to the hull, positive inside.
+        Distance to the surface, positive inside.
     in_tissue : (n_cells,) bool array
         False for cells that lie apart from the tissue.
     """
 
-    CLOSING = 12                                            # voxels; gaps and dents that the hull bridges
+    CLOSING = 12                                            # in voxels
     THRESHOLD = 0.16                                        # density at the edge of the tissue
 
     def __init__(self, points, voxel_size: float | None = None, smoothness: float = 3.0, margin: float = 2.0):
@@ -403,30 +350,16 @@ class Volume(Grid):
 
     def brightness(self, light, absorption: float, darkest: float, cut: Sequence[Plane] = ()) -> np.ndarray:
         """
-        Brightness of every voxel for light that is absorbed on its way through the tissue.
+        Brightness of every voxel, from ``darkest`` to 1, for light from the direction ``light``.
 
-        Parameters
-        ----------
-        light : (3,) array
-            Direction towards the light.
-        absorption : float
-            Optical depth of tissue as deep as the largest extent of the grid.
-        darkest : float
-            Brightness where no light arrives.
-        cut : sequence of Plane
-            Planes in front of which the tissue has been removed.
-
-        Returns
-        -------
-        array
-            Values from ``darkest`` to 1 on the grid.
+        ``absorption`` is the optical depth of tissue as deep as the grid. The tissue in front of all planes in ``cut`` absorbs nothing.
         """
         depth, direction, step = self.density, _unit(light), 1.0
         grid = np.indices(self.shape, dtype=np.float32)
         if cut:
             centres = self.lower + (np.moveaxis(grid, 0, -1) + 0.5) * self.voxel_size
             depth = np.where(removed_depth(centres, cut) > 0, np.float32(0), depth)
-        while step < max(self.shape):                                                   # every pass doubles the length of the path
+        while step < max(self.shape):
             shifted = [grid[axis] + np.float32(step * direction[axis]) for axis in range(3)]
             depth = depth + map_coordinates(depth, shifted, order=1, mode="constant", output=np.float32)
             step *= 2
@@ -437,17 +370,7 @@ class Hull:
     """
     First and last layer of a closed surface seen by a camera.
 
-    Parameters
-    ----------
-    camera : Camera
-    grid : Grid
-        Grid of ``distance``.
-    distance : array, optional
-        Distance to the surface, positive inside (default: ``grid.hull``, the surface of the tissue).
-    cut : sequence of Plane
-        Planes in front of which the inside has been removed.
-    n_jobs : int, optional
-        Threads (default: all available CPUs).
+    ``distance`` to the surface is positive inside (default: ``grid.hull``). The inside in front of all planes in ``cut`` is removed.
 
     Attributes
     ----------
@@ -456,10 +379,10 @@ class Hull:
     depth : (height, width) array
         Position of the front layer towards the viewer; NaN beside the surface.
     normals : (2, height, width, 3) array
-        Outward normals of the front (0) and the back layer (1). They ignore ``cut``.
+        Outward normals of the front and the back layer. They ignore ``cut``.
     """
 
-    ROWS = 16                                               # traced at once by one thread
+    ROWS = 16
     SMALLEST_STEP = 0.25                                    # in voxels
 
     def __init__(self, camera: Camera, grid: Grid, distance: np.ndarray | None = None, cut: Sequence[Plane] = (), n_jobs: int | None = None):
@@ -480,10 +403,10 @@ class Hull:
             y, x = np.mgrid[first:min(first + self.ROWS, camera.height), :camera.width] + 0.5
             shape, x, y = x.shape, x.ravel(), y.ravel()
             rows = slice(first, first + shape[0])
-            for side, direction in enumerate((-1.0, 1.0)):                          # from the front away from the viewer, and from the back
+            for side, direction in enumerate((-1.0, 1.0)):
                 near, best, peak = np.full(len(x), -direction * limit), np.zeros(len(x)), np.full(len(x), -np.inf)
                 active = np.arange(len(x))
-                while len(active):                                                  # the surface is never nearer than the value of the field
+                while len(active):                                                  # the surface is never nearer than ``value``
                     value = inside(camera.unproject(x[active], y[active], near[active]))
                     higher = value > peak[active]
                     best[active[higher]], peak[active[higher]] = near[active[higher]], value[higher]
@@ -493,7 +416,7 @@ class Hull:
                 normal = -np.stack([grid.sample(g, point) for g in gradient], -1)
                 normal /= np.maximum(np.linalg.norm(normal, axis=-1, keepdims=True), 1e-9)
                 self.normals[side, rows] = normal.reshape(*shape, 3)
-                if side == 0:                                                       # soft edge, one pixel wide
+                if side == 0:
                     self.coverage[rows] = np.clip(1 + peak / camera.pixel_size, 0, 1).reshape(shape)
                     self.depth[rows] = np.where(peak >= 0, best, np.nan).reshape(shape)
 
@@ -501,25 +424,9 @@ class Hull:
 
     def layer(self, side: int, color, face: float, rim: float, power: float, gloss: float = 0.0) -> np.ndarray:
         """
-        Picture of one layer of the hull as glass.
+        Front (0) or back layer (1) as glass.
 
-        Parameters
-        ----------
-        side : int
-            Front (0) or back layer (1).
-        color : (3,) array
-            Linear RGB.
-        face, rim : float
-            Opacity where the surface faces the viewer, and what is added to it at the edges.
-        power : float
-            Narrowness of the edges.
-        gloss : float
-            Strength of the reflection.
-
-        Returns
-        -------
-        (height, width, 4) array
-            Linear colour times opacity, and opacity.
+        The opacity rises from ``face`` where the surface faces the viewer to ``face + rim`` at the edges, which ``power`` makes narrower.
         """
         camera, normals = self.camera, self.normals[side]
         facing = np.clip(np.abs(normals @ camera.view.astype(np.float32)), 0, 1)
@@ -529,21 +436,8 @@ class Hull:
         shine = gloss * np.clip(normals @ _unit(light + camera.view).astype(np.float32), 0, 1) ** 40
         return np.dstack([(np.asarray(color, np.float32) * shade[..., None] + shine[..., None]) * alpha[..., None], alpha])
 
-
     def solid(self, color, far_color) -> np.ndarray:
-        """
-        Picture of the front layer as an opaque body.
-
-        Parameters
-        ----------
-        color, far_color : (3,) arrays
-            Linear RGB of the parts nearest to and farthest from the viewer.
-
-        Returns
-        -------
-        (height, width, 4) array
-            Linear colour times opacity, and opacity.
-        """
+        """Front layer as an opaque body, whose colour changes to ``far_color`` away from the viewer."""
         camera, normals = self.camera, self.normals[0]
         depth = np.where(np.isnan(self.depth), 0.0, self.depth)
         nearness = np.clip(0.5 + depth / (0.8 * camera.reach), 0, 1)[..., None]
@@ -558,25 +452,10 @@ class Hull:
 def plane_layers(camera: Camera, planes: Sequence[Plane], frames: Sequence[np.ndarray], tissue: Hull, voxel_size: float, color,
                  line_color) -> tuple[np.ndarray, np.ndarray]:
     """
-    Translucent planes around the tissue that they cut.
+    Parts of translucent planes in front of and behind the tissue that they cut.
 
-    Parameters
-    ----------
-    camera : Camera
-    planes : sequence of Plane
-    frames : sequence of (2, 2) arrays
-        Lowest and highest :meth:`Plane.coordinates` of every plane that are drawn.
-    tissue : Hull
-        Surface of the cut tissue; it hides what lies behind it.
-    voxel_size : float
-        Precision of ``tissue.depth``.
-    color, line_color : (3,) arrays
-        Linear RGB of the planes, and of the lines where they meet the surface of the tissue.
-
-    Returns
-    -------
-    front, back : (height, width, 4) arrays
-        Parts in front of and behind the tissue, as colour times opacity, and opacity.
+    ``frames`` are the lowest and highest :meth:`Plane.coordinates` that are drawn, and ``voxel_size`` is the precision of ``tissue.depth``.
+    ``line_color`` marks where the planes meet the surface of the tissue.
     """
     origin, direction = camera.rays()
     covered = ~np.isnan(tissue.depth)
@@ -586,14 +465,13 @@ def plane_layers(camera: Camera, planes: Sequence[Plane], frames: Sequence[np.nd
         near = -plane.distance(origin) / np.where(np.abs(slope) < 1e-9, 1e-9, slope)
         points = origin + near[..., None] * direction
         position = plane.coordinates(points)
-        border = np.minimum(position - frame[0], frame[1] - position).min(-1) / camera.pixel_size        # in pixels, positive inside
+        border = np.minimum(position - frame[0], frame[1] - position).min(-1) / camera.pixel_size
         inside, edge = np.clip(border + 0.5, 0, 1), np.clip(2.2 - np.abs(border - 2), 0, 1) * (border > -1)
         gap = np.where(covered, near - np.nan_to_num(tissue.depth), np.inf)
         others = [other for other in planes if other is not plane]
         at_corner = removed_depth(points, others) >= 0 if others else np.ones(gap.shape, bool)
-        face = at_corner & (np.abs(gap) < 0.5 * voxel_size)                             # the cut itself; the plane is not drawn on it
+        face = at_corner & (np.abs(gap) < 0.5 * voxel_size)
         layers.append((near, gap > 0, np.where(face, 0.0, np.maximum(0.18 * inside, 0.8 * edge))))
-        # lines around the cut face, and, beside the corner, where the plane passes through the surface of the tissue
         slope_of_gap = np.hypot(*np.gradient(np.clip(gap, -100 * voxel_size, 100 * voxel_size)))
         crossing = np.clip(2 - np.abs(gap) / np.maximum(slope_of_gap, 1e-9), 0, 1) * (np.abs(gap) < 10 * voxel_size) * ~at_corner
         outline = np.clip(1 - np.abs(gaussian_filter(face.astype(float), 1.0) - 0.5) * 2.6, 0, 1)
@@ -603,7 +481,7 @@ def plane_layers(camera: Camera, planes: Sequence[Plane], frames: Sequence[np.nd
         return np.dstack([np.asarray(rgb) * alpha[..., None], alpha])
 
     front = back = np.zeros((camera.height, camera.width, 4))
-    order = np.argsort([layer[0] for layer in layers], axis=0)                          # per pixel, the farthest plane first
+    order = np.argsort([layer[0] for layer in layers], axis=0)
     for rank in range(len(layers)):
         for k, (_, in_front, alpha) in enumerate(layers):
             alpha = np.where(order[rank] == k, alpha, 0.0)
@@ -613,7 +491,7 @@ def plane_layers(camera: Camera, planes: Sequence[Plane], frames: Sequence[np.nd
 
 # ---------------------------------------------------------------- finished pictures
 def over(front: np.ndarray, back: np.ndarray) -> np.ndarray:
-    """Layer in front of another one; both hold colour times opacity, and opacity."""
+    """One layer in front of another."""
     return front + (1 - front[..., 3:]) * back
 
 
@@ -622,7 +500,7 @@ def _to_uint8(image: np.ndarray) -> np.ndarray:
 
 
 def transparent_image(layer: np.ndarray) -> np.ndarray:
-    """(height, width, 4) uint8 image that looks on white as the layer does."""
+    """RGBA image that looks on white as the layer does."""
     alpha = np.clip(layer[..., 3:], 0, 1)
     on_white = to_srgb(layer[..., :3] + (1 - alpha))
     color = np.where(alpha > 1e-4, (on_white - (1 - alpha)) / np.maximum(alpha, 1e-4), 1.0)
@@ -630,5 +508,5 @@ def transparent_image(layer: np.ndarray) -> np.ndarray:
 
 
 def opaque_image(layer: np.ndarray, background) -> np.ndarray:
-    """(height, width, 3) uint8 image of the layer in front of a ``background`` in linear RGB."""
+    """RGB image of the layer in front of a colour."""
     return _to_uint8(to_srgb(layer[..., :3] + (1 - layer[..., 3:]) * np.asarray(background)))

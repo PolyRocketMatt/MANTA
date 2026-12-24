@@ -1,15 +1,16 @@
 """Rendering of tissue in three dimensions: compositing, camera, hull, planes, surfaces, cell styles and animations."""
 import shutil
 
-from types import SimpleNamespace
-
 import numpy as np
 import pytest
 
 from PIL import Image
 
+import manta
 from manta import plotting as mp
 from manta.plotting import _render3d as render
+
+from conftest import make_slices
 
 
 @pytest.fixture(scope="module")
@@ -50,7 +51,7 @@ def test_compositing_equals_the_definition(monkeypatch, fragments, n_jobs):
     order = np.argsort(-near)
     expected = _reference(x[order], y[order], colors[order], opacity[order], radius[order] / camera.pixel_size, camera.height, camera.width)
     assert expected[..., 3].max() > 0.9
-    np.testing.assert_allclose(image, expected, atol=2e-5)
+    np.testing.assert_allclose(image, expected, atol=1e-6)                              # single precision; measured: 6e-8
 
 
 def test_near_cells_hide_far_ones():
@@ -128,11 +129,11 @@ def test_picture_is_transparent_outside_and_does_not_depend_on_threads(sphere):
     on_white = tissue.render(colors, opacity, width=120, background="white")
     assert on_white.mode == "RGB"
     alpha = one[..., 3:] / 255
-    np.testing.assert_allclose(one[..., :3] * alpha + 255 * (1 - alpha), np.asarray(on_white), atol=3)
+    np.testing.assert_allclose(one[..., :3] * alpha + 255 * (1 - alpha), np.asarray(on_white), atol=2)      # rounding; measured: 1.3
 
 
 def test_pictures_do_not_depend_on_those_drawn_before(sphere):
-    """The camera, the light and the hull of the last view are kept; another view or a picture without hull must not change the result."""
+    """The light and the hull of the last view are kept."""
     tissue, coords, z = sphere
     fresh = mp.Tissue3D.from_sections(coords, z, cell_radius=25.0, voxel_size=50.0)
     expected = np.asarray(fresh.render("#336699", width=80))
@@ -142,7 +143,7 @@ def test_pictures_do_not_depend_on_those_drawn_before(sphere):
 
 
 # ---------------------------------------------------------------- planes and cuts
-FLAT = dict(hull=False, shading=0, grain=0, background="white")                         # colours without light or glass
+FLAT = dict(hull=False, shading=0, grain=0, background="white")
 
 
 def _pixels(image):
@@ -159,7 +160,7 @@ def test_plane_measures_distances_and_positions():
         plane = mp.Plane.tilted(angle, (1, 2, 3))
         np.testing.assert_allclose(plane.normal, normal, atol=1e-12)
         right, up = plane.axes
-        np.testing.assert_allclose(np.cross(right, up), plane.normal, atol=1e-12)       # seen from the side of the normal
+        np.testing.assert_allclose(np.cross(right, up), plane.normal, atol=1e-12)
         np.testing.assert_allclose(right, (1, 0, 0), atol=1e-12)
     for wrong in (dict(normal=(0, 0, 0)), dict(normal=(1, 0)), dict(normal=(0, 0, 1), point=(0, 0, np.nan))):
         with pytest.raises(ValueError):
@@ -187,9 +188,9 @@ def test_several_planes_remove_only_the_corner_in_front_of_all_of_them(sphere):
     planes = [mp.Plane.across("x", 0.0), mp.Plane.across("y", 0.0), mp.Plane.across("z", 0.0)]
     depth = render.Hull(camera, tissue.volume, cut=planes).depth
     row, column = camera.height // 2, camera.width // 2
-    np.testing.assert_allclose(depth[row - 15, column + 15], -camera.centre[2], atol=30)    # the face at z = 0, up and to the right
+    np.testing.assert_allclose(depth[row - 15, column + 15], -camera.centre[2], atol=tissue.volume.voxel_size / 2)
     for down, right in ((15, 15), (15, -15), (-15, -15)):
-        assert depth[row + down, column + right] > 500                                   # the other three quarters are whole
+        assert depth[row + down, column + right] > 500
 
 
 def test_cells_away_from_the_cut_are_muted(sphere):
@@ -202,9 +203,9 @@ def test_cells_away_from_the_cut_are_muted(sphere):
     assert pale[outside][1] > strong[outside][1] + 80
 
 
-@pytest.mark.parametrize("toward, hidden", [(1, False), (-1, True)])
-def test_plane_is_hidden_behind_the_tissue(sphere, toward, hidden):
-    """A plane through the centre is painted outside the ball only; on the cut face and behind the ball it is not."""
+@pytest.mark.parametrize("toward", [1, -1])
+def test_plane_is_hidden_behind_the_tissue(sphere, toward):
+    """A plane through the centre is painted beside the ball, but not on the cut face or behind the ball."""
     tissue, _, _ = sphere
     plane = mp.Plane.across("z", 0.0, toward)
     view = dict(view=(0, 0, 1), width=140, perspective=0.0, cut=plane, **FLAT)
@@ -224,10 +225,11 @@ def test_planes_beside_the_corner_meet_the_surface_in_one_line(sphere):
     surface = render.Hull(camera, tissue.volume, cut=planes)
     frames = [tissue._plane_frame(plane) for plane in planes]
     front, _ = render.plane_layers(camera, planes, frames, surface, tissue.volume.voxel_size, (0, 0, 0), (1, 0, 0))
-    x, y, _ = camera.project([[0, -500, 900]])                                          # near the line of the plane x = 0 on the whole lower half
+    x, y, _ = camera.project([[0, -500, 900]])
     line = front[int(y[0]), int(x[0]) - 20:int(x[0]) + 20, 0] > 0.3
     assert 1 <= line.sum() <= 5 and np.abs(np.diff(line.astype(int))).sum() == 2
-    x, y, _ = camera.project([[0, 400, 400], [400, 0, 400]])                            # in the middle of the two cut faces
+    on_faces = [[0, 400, 400], [400, 0, 400]]
+    x, y, _ = camera.project(on_faces)
     assert not front[y.astype(int), x.astype(int), 3].any()
 
 
@@ -243,7 +245,8 @@ def test_section_is_a_true_picture_of_the_plane(sphere):
     rows, columns = np.nonzero(image[..., 0] < 100)
     centre = np.array(camera.project([np.asarray(plane.point)])[:2]).ravel()
     found = (np.array([columns.mean(), rows.mean()]) + 0.5 - centre) * camera.pixel_size * [1, -1]
-    np.testing.assert_allclose(found, [300, -200], atol=15)
+    expected = position[marked & (np.abs(plane.distance(tissue.points)) <= 75)].mean(0)
+    np.testing.assert_allclose(found, expected, atol=camera.pixel_size)
 
 
 def test_section_only_contains_near_cells(sphere):
@@ -265,11 +268,21 @@ def test_mirrored_tissue_uses_the_values_of_the_original_cells(sphere):
     np.testing.assert_allclose(whole.points[half:], whole.points[:half] * [-1, 1, 1] + [200, 0, 0])
     np.testing.assert_array_equal(whole.points[:half], tissue.points[whole.cells[:half]])
     assert whole.points[:half, 0].max() <= 100 < whole.points[half:, 0].min() + 1e-9
-    colors, opacity = mp.cell_style(labels=(tissue.points[:, 1] > 0).astype(int))        # one entry per original cell
+    colors, opacity = mp.cell_style(labels=(tissue.points[:, 1] > 0).astype(int))
     image = _pixels(whole.render(colors, opacity, view=(0, 0, 1), width=100, perspective=0.0, **FLAT))
-    assert np.abs(image - image[:, ::-1]).mean() < 12
+    np.testing.assert_array_equal(image, image[:, ::-1])
     with pytest.raises(ValueError, match="entries for"):
         whole.render(colors[:-1])
+
+
+def test_values_are_always_given_per_cell():
+    """A mirrored half has as many points as the tissue has cells; the values must still be those of the cells."""
+    points = np.random.default_rng(6).uniform(0, 100, (200, 3)) * [-1, 1, 1]
+    tissue = mp.Tissue3D(np.concatenate([points, points * [-1, 1, 1]]), voxel_size=20.0)
+    whole = tissue.mirrored()
+    assert len(whole.points) == len(tissue.points)
+    side = np.repeat([1.0, 0.0], 200)
+    assert whole.field(side).sum() == pytest.approx(400, rel=1e-3)
 
 
 def test_slabs_are_equally_thick_and_keep_their_order(sphere):
@@ -282,6 +295,8 @@ def test_slabs_are_equally_thick_and_keep_their_order(sphere):
     thickness = [np.ptp(z[offsets[:, 2] == value]) for value in np.unique(offsets[:, 2])]
     np.testing.assert_allclose(thickness, np.ptp(z) / 4, rtol=0.02)
     assert tissue.render("#336699", offsets=offsets, view=(1, 0, 0), width=100).size[1] < tissue.render("#336699", view=(1, 0, 0), width=100).size[1]
+    with pytest.raises(ValueError, match="shape"):
+        tissue.render("#336699", offsets=offsets[:-1])
     with pytest.raises(ValueError, match="combined"):
         tissue.render("#336699", offsets=offsets, cut=mp.Plane.across("z", 0.0))
 
@@ -300,14 +315,24 @@ def test_field_keeps_the_weight_and_smoothing_a_linear_value(sphere):
     assert np.isnan(left[x > 300]).all() and np.allclose(left[x < -400], 1)
 
 
+def test_missing_weights_are_left_out(sphere):
+    tissue, _, _ = sphere
+    weights = np.where(tissue.points[:, 1] > 0, 1.0, 0.0)
+    missing = np.arange(len(weights)) % 3 == 0
+    known = np.where(missing, np.nan, weights)
+    assert tissue.field(known).sum() == pytest.approx(weights[~missing].sum(), rel=1e-3)
+    surface, expected = (tissue.surface(w, enclose=0.8).distance for w in (known, np.where(missing, 0.0, weights)))
+    np.testing.assert_array_equal(surface, expected)
+
+
 def test_surface_encloses_the_chosen_cells(sphere):
     """A surface around an inner ball holds the requested share of its cells and has about its size."""
     tissue, _, _ = sphere
     inner = np.linalg.norm(tissue.points, axis=1) < 500
     surface = tissue.surface(inner, "#0000ff", enclose=0.9, solid=True)
     within = tissue.volume.sample(surface.distance, tissue.points) > 0
-    assert within[inner].mean() == pytest.approx(0.9, abs=0.06) and within[~inner].mean() < 0.05
-    assert (surface.distance > 0).sum() * tissue.volume.voxel_size ** 3 == pytest.approx(0.9 * 4 / 3 * np.pi * 500 ** 3, rel=0.2)
+    assert within[inner].mean() == pytest.approx(0.9, abs=0.06) and within[~inner].mean() < 0.05    # measured: 0.86
+    assert (surface.distance > 0).sum() * tissue.volume.voxel_size ** 3 == pytest.approx(0.9 * 4 / 3 * np.pi * 500 ** 3, rel=0.08)  # measured: 0.96
     image = _pixels(tissue.render("#ff0000", 0.01, surfaces=[surface], width=100, view=(0, 0, 1), **FLAT))
     middle = image[image.shape[0] // 2, 50]
     assert middle[2] > middle[0] + 50
@@ -326,11 +351,14 @@ def test_surface_closes_a_cavity(sphere):
         tissue.surface(np.zeros(len(radius)))
 
 
-def test_reconstruction_is_a_simple_input(sphere):
-    _, coords, z = sphere
-    slices = [SimpleNamespace(z=position) for position in z]
-    tissue = mp.Tissue3D.from_reconstruction(SimpleNamespace(slices=slices, aligned=lambda k: coords[k]), seed=3, voxel_size=50.0)
-    np.testing.assert_array_equal(tissue.points, mp.Tissue3D.from_sections(coords, z, seed=3, voxel_size=50.0).points)
+def test_tissue_of_a_reconstruction(fast_config):
+    result = manta.reconstruct(make_slices([400, 380, 360]), skip=0, pair_config=fast_config(), verbose=False,
+                               representation_config=manta.RepresentationConfig(n_pcs=4, n_nmf=3),
+                               domain_config=manta.DomainConfig(n_domains=4, levels=(2,), n_features=6),
+                               stack_config=manta.StackConfig(n_iter=1, n_samples=2))
+    tissue = mp.Tissue3D.from_reconstruction(result, seed=3)
+    np.testing.assert_array_equal(tissue.points[:, :2], result.all_xyz()[:, :2])
+    assert np.abs(tissue.points[:, 2] - result.all_xyz()[:, 2]).max() <= 50
 
 
 # ---------------------------------------------------------------- series of pictures
@@ -339,14 +367,14 @@ def test_turntable_keeps_the_scale_and_closes_the_circle(sphere):
     frames = [np.asarray(f) for f in mp.turntable(tissue, "#336699", 0.9, n_frames=4, view=(0, 0.3, 1), width=80)]
     assert len(frames) == 4 and len({f.shape for f in frames}) == 1
     area = [(f[..., 3] > 128).sum() for f in frames]
-    assert np.ptp(area) < 0.03 * np.mean(area)                                           # a ball looks the same from all sides
+    assert np.ptp(area) < 0.03 * np.mean(area)                                           # rows of pixels at the edge; measured: 0.019
     x = tissue.points[:, 0]
     colors = np.where((x > 0)[:, None], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0])
     front, _, back, _ = (_pixels(f) for f in mp.turntable(tissue, colors, 0.95, n_frames=4, view=(0, 0, 1), width=80, **FLAT))
     row = front.shape[0] // 2
     assert front[row, 55].argmax() == 0 and back[row, 55].argmax() == 2
     _, quarter, _, _ = (_pixels(f) for f in mp.turntable(tissue, colors, 0.95, n_frames=4, view=(1, 0, 0), width=80, **FLAT))
-    assert quarter[row, 25].argmax() == 0 and quarter[row, 55].argmax() == 2             # now seen from -z, where x points to the left
+    assert quarter[row, 25].argmax() == 0 and quarter[row, 55].argmax() == 2
 
 
 @pytest.mark.parametrize("flat", [False, True])
@@ -380,19 +408,44 @@ def test_animations_are_written(tmp_path):
         mp.save_animation(frames, tmp_path / "c.avi")
 
 
-def test_mp4_is_passed_to_ffmpeg(tmp_path, monkeypatch):
-    """All pictures reach the program with their size; without the program the message says what to do."""
+@pytest.mark.parametrize("name", ["a.gif", "a.mp4"])
+def test_a_failed_animation_leaves_the_old_file(tmp_path, monkeypatch, name):
+    def frames():
+        yield Image.new("RGB", (8, 8))
+        raise KeyError("no more pictures")
+
     program = tmp_path / "ffmpeg"
-    program.write_text(f"#!/bin/sh\necho \"$@\" > {tmp_path}/arguments\ncat > {tmp_path}/pixels\n")
+    program.write_text('#!/bin/sh\nfor last; do :; done\ncat > "$last"\n')
+    program.chmod(0o755)
+    monkeypatch.setattr(shutil, "which", lambda name: str(program))
+    path = tmp_path / name
+    path.write_text("old")
+    with pytest.raises(KeyError):
+        mp.save_animation(frames(), path)
+    with pytest.raises(ValueError, match="same size"):
+        mp.save_animation([Image.new("RGB", (8, 8)), Image.new("RGB", (8, 9))], path)
+    assert path.read_text() == "old" and sorted(p.name for p in tmp_path.iterdir()) == sorted([name, "ffmpeg"])
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
+def test_mp4_with_ffmpeg(tmp_path):
+    path = mp.save_animation([Image.new("RGB", (31, 21), (k, 0, 0)) for k in range(3)], tmp_path / "a.mp4")
+    assert path.read_bytes()[4:8] == b"ftyp"
+
+
+def test_arguments_of_ffmpeg(tmp_path, monkeypatch):
+    program = tmp_path / "ffmpeg"
+    program.write_text(f"#!/bin/sh\necho \"$@\" > {tmp_path}/arguments\ncat > {tmp_path}/pixels\nfor last; do :; done\n: > \"$last\"\n")
     program.chmod(0o755)
     monkeypatch.setattr(shutil, "which", lambda name: str(program))
     frames = [Image.new("RGB", (31, 20), (k, 0, 0)) for k in range(3)]
     mp.save_animation(frames, tmp_path / "a.mp4", fps=60)
     assert (tmp_path / "pixels").read_bytes() == b"".join(f.tobytes() for f in frames)
     assert "-s 31x20 -r 60" in (tmp_path / "arguments").read_text()
-    program.write_text("#!/bin/sh\ncat > /dev/null\nexit 3\n")
+    program.write_text("#!/bin/sh\nexit 3\n")
+    larger_than_a_pipe = Image.new("RGB", (400, 400))
     with pytest.raises(RuntimeError, match="status 3"):
-        mp.save_animation(frames, tmp_path / "a.mp4")
+        mp.save_animation([larger_than_a_pipe] * 3, tmp_path / "a.mp4")
     monkeypatch.setattr(shutil, "which", lambda name: None)
     with pytest.raises(RuntimeError, match="ffmpeg"):
         mp.save_animation(frames, tmp_path / "a.mp4")
@@ -436,8 +489,7 @@ def test_opacity_grows_with_the_value():
     values = np.array([0.0, np.nan, 1.0, 2.0, 3.0])
     colors, opacity = mp.cell_style(values=values, colors="#ff0000", opacity=0.5, context_opacity=0.01, high=100)
     assert np.all(np.diff(opacity[2:]) > 0) and opacity[-1] == pytest.approx(0.51)
-    np.testing.assert_allclose(opacity[:2], 0.01)
-    np.testing.assert_allclose(colors[0], colors[1])
+    assert opacity[0] == pytest.approx(0.01) and opacity[1] == 0
     np.testing.assert_allclose(colors[-1], [1, 0, 0])
     colors, opacity = mp.cell_style(values=np.zeros(4))
     assert np.ptp(opacity) == 0
@@ -445,6 +497,8 @@ def test_opacity_grows_with_the_value():
         mp.cell_style(values=[-1.0, 1.0])
     with pytest.raises(ValueError, match="either"):
         mp.cell_style()
+    with pytest.raises(ValueError, match="highlight"):
+        mp.cell_style(values=values, highlight=["a"])
 
 
 def test_highlighted_categories_keep_their_colour():
@@ -481,6 +535,8 @@ def test_values_on_a_colour_scale():
     np.testing.assert_allclose(opacity, [0.8, 0.8, 0.8, 0.016])
     with pytest.raises(ValueError, match="needs values"):
         mp.cell_style(labels=["a"], scale=scale)
+    with pytest.raises(ValueError, match="replaces colors"):
+        mp.cell_style(values=[1.0], colors="#ff0000", scale=scale)
 
 
 def test_figure_of_sections_has_true_units(sphere):
@@ -489,7 +545,8 @@ def test_figure_of_sections_has_true_units(sphere):
     rows = mp.plot_tissue_sections.panel(tissue, planes, labels=(tissue.points[:, 0] > 0).astype(int), view=(0.3, 1, 1), pixels=80)
     assert [len(row) for row in rows] == [3, 3]
     for panel in rows[1]:
-        assert np.ptp(panel.x.limits) == pytest.approx(2000 * 1 / 0.94, rel=0.04)        # the diameter of the ball and the margin
+        margins = 2 * 0.03
+        assert panel.marks[0].extent[1] * (1 - margins) == pytest.approx(2000, rel=0.01)       # measured: 0.995
     assert [mark.label for mark in rows[1][-1].marks[1:]] == ["0", "1"]
     with pytest.raises(ValueError, match="2 titles"):
         mp.plot_tissue_sections.panel(tissue, planes, values=tissue.points[:, 0].clip(0), titles=["a", "b"])
