@@ -11,7 +11,7 @@
 <p align="center">
     <img src="https://img.shields.io/badge/Python-3.14+-3e7fa8?logo=python&logoColor=white&style=for-the-badge" alt="Python 3.14 or newer" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-68AD63?style=for-the-badge" alt="Licence: GPLv3" /></a>
-    <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Version-2.1.0-7a6fa8?style=for-the-badge" alt="Version 2.1.0" /></a>
+    <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Version-2.2.0-7a6fa8?style=for-the-badge" alt="Version 2.2.0" /></a>
 </p>
 
 MANTA is a Python framework that aligns sections of spatial transcriptomics data and assembles them into a 3D volume. It takes the
@@ -97,7 +97,7 @@ There is no paper on MANTA yet. If you use it, please cite the software:
 @software{manta,
   author  = {Kovacic, Matthias},
   title   = {{MANTA}: Multi-scale Alignment for N-dimensional Transcriptome Assembly},
-  version = {2.1.0},
+  version = {2.2.0},
   year    = {2026},
   url     = {https://github.com/PolyRocketMatt/MANTA}
 }

@@ -3,6 +3,53 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [2.2.0] - Released
+
+This version aligns sections that overlap only in part, warns about alignments that may have failed, and renders stacks in 3D.
+**With the default settings, rigid results change**, and so do reconstructions. Non-rigid results change mainly if the sections overlap
+only in part.
+
+### Added
+
+- Rigid alignment:
+  - `PairwiseConfig.pose_search` (on by default) also compares the sections at all rotations and shifts, and uses the pose at which they
+    agree best. This helps if the sections share little tissue, or if the tissue looks similar at several poses. See also
+    `pose_search_step` and `pose_candidates`.
+  - `PairwiseConfig.rigid_refinement` (on by default) adjusts the rotation and the shift after the passes, by comparing local mean
+    embeddings where both sections have tissue. `refinement_max_shift` limits the move.
+  - `RigidAlignment.search` and `RigidAlignment.refinement` report both steps.
+- Non-rigid alignment: `PairwiseConfig.partial_overlap` selects settings for partial overlaps, which keep the source closer to its rigid
+  pose. `"auto"` (default) uses them if the overlap is below `partial_overlap_below`, unless a quick test shows that the domains agree
+  better without them. `"always"` and `"never"` skip the test. `partial_magnitude_scale` sets how close the source stays, and
+  `NonRigidAlignment.partial_overlap` reports the choice.
+- `manta.AlignmentWarning`, issued if an alignment may have failed: the rigid pose is ambiguous, the non-rigid step moved the whole
+  source far, the domains agree less than before, or the sections hardly overlap. The messages are also in `failures` of both results,
+  and the measurements in `NonRigidAlignment.checks`. For a stack, the warning names the pair of sections.
+- `NonRigidAlignment.source_in_overlap` and `target_in_overlap`, the cells that lie on tissue of the other section.
+- 3D rendering in `manta.plotting`:
+  - `Tissue3D` draws a stack as a density of cells inside a glass hull. It can be cut, mirrored, pulled apart into slabs or shown as a
+    virtual section in any direction. `Plane` describes a cut, and `Surface` encloses a structure.
+  - `plot_tissue_3d` and `plot_tissue_sections` make figures of it, and `cell_style` colours the cells by category or value.
+  - `turntable` and `sweep` make the pictures of an animation, and `save_animation` writes them as `.gif` or `.mp4` (needs `ffmpeg`).
+- Tests of partial overlaps and of the 3D rendering.
+
+### Changed
+
+- The rigid alignment runs the pose search and the refinement after the passes, for 2D coordinates.
+  `PairwiseConfig(pose_search=False, rigid_refinement=False)` restores the rigid alignment of 2.1.0.
+- If all passes of the rigid alignment are skipped, the pose comes from the search. It is the identity only if the search finds none.
+- The point stage describes only the overlap of the sections. Before, source cells without a counterpart made the other cells look like
+  outliers. `outlier_weight` now refers to the target cells in the overlap, and `support` is relative to the mean of the source cells in
+  the overlap.
+- `point_mode="auto"` keeps the result of the point stage if the domains agree as well in the overlap as after the image stage. Before, it
+  compared the misfit of the density images. `point_gate_tolerance` is now the tolerated increase of the domain mismatch, and
+  `plot_acceptance_test` shows this mismatch. In `point_history`, `mismatch_image_stage` and `mismatch_point_stage` therefore replace
+  `energy_image_stage` and `energy_point_stage`.
+
+### Fixed
+
+- With `overlap_mask=True`, the noise level of the image stage was also estimated from pixels outside the overlap.
+
 ## [2.1.0] - Unreleased
 
 ### Fixed
