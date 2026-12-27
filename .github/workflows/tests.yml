@@ -4,7 +4,7 @@ on:
     branches: [main]
   push:
     branches: [main]
-permission:
+permissions:
   contents: read
 jobs:
   tests:
