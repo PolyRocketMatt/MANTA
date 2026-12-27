@@ -2,8 +2,6 @@
     <img width="192" src="img/manta-logo.png" alt="MANTA logo" />
 </p>
 
-<h1 align="center">MANTA</h1>
-
 <p align="center">
     <b>M</b>ulti-scale <b>A</b>lignment for <b>N</b>-dimensional <b>T</b>ranscriptome <b>A</b>ssembly
 </p>
