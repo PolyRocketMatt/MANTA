@@ -23,7 +23,7 @@ result is at every location.
 </p>
 
 <sub>MERFISH sections of a mouse brain ([Zhang et al., 2023](https://doi.org/10.1038/s41586-023-06808-9)). The source section and the slices of the input stack were
-displaced on purpose to show what is corrected. Downstream panels are examples made from the aligned positions, not functions of MANTA; brain regions and cell types were published with the data.</sub>
+displaced on purpose to show what is corrected. Downstream panels are examples made from the aligned positions; brain regions and cell types were published with the data.</sub>
 
 ## Installation
 
