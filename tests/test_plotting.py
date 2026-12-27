@@ -183,12 +183,13 @@ def test_nothing_is_cut_off(name, pair):
     """All text and axes lie inside the page, and the page has the requested width."""
     fig = figure(name, pair)
     native, axes = fig.render("matplotlib")
-    native.canvas.draw()
+    with matplotlib.rc_context(mp.get_theme().rc()):        # as in Figure.save: fonts are resolved when the figure is drawn
+        native.canvas.draw()
+        box = native.get_tightbbox()
     width, height = native.get_size_inches() * 25.4
     assert width == pytest.approx(fig.width)
     if any(ax.name == "3d" for ax in axes):
         return
-    box = native.get_tightbbox()
     edges = np.array([box.x0, box.y0, width / 25.4 - box.x1, height / 25.4 - box.y1]) * 25.4
     assert edges.min() > -0.35, dict(zip(("left", "bottom", "right", "top"), edges.round(2)))
 
