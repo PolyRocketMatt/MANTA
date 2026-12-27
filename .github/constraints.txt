@@ -1,0 +1,13 @@
+anndata==0.13.4
+h5py==3.16.0
+joblib==1.6.0
+matplotlib==3.11.2
+numpy==2.4.6
+pandas==3.0.6
+pillow==13.0.0
+plotly==7.2.0
+pytest==9.2.0
+scikit-learn==1.9.1
+scipy==1.16.3
+torch==2.15.0
+tqdm==4.70.1
