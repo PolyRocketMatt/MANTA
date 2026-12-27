@@ -33,6 +33,20 @@ class RigidAlignment:
     inlier_matches : tuple of two (n_inliers, 2) arrays, optional
         Matched bin centroids (source, target) accepted by RANSAC in the last successful pass. The source centroids
         are those of the pass, after the transform of the previous passes. ``None`` if no pass succeeded.
+    refinement : dict, optional
+        Refinement on the overlap after the passes. ``status`` is "ok", or starts with "rejected" if the transform of the
+        passes was kept. ``sigmas`` are the blur widths and ``n_steps`` is the number of steps. ``overlap_before`` and
+        ``overlap_after`` are the shares of the source cells that lie on target tissue, ``mismatch_before`` and
+        ``mismatch_after`` the median squared differences of the local mean embeddings there, and ``shift`` is the
+        median distance by which the overlap moved. ``None`` if the refinement was not run.
+    search : dict, optional
+        Poses compared before the refinement, the chosen one first, in ``poses``: ``origin`` ("passes" or "search"), ``rotation``,
+        ``translation``, ``angle`` (degrees), ``score`` (agreement in the overlap; 0 is chance level) and ``overlap``
+        (share of the smaller section). ``margin`` is the relative difference between the
+        score of the chosen pose and the best other one, negative if the other one is higher. ``None`` if
+        the search was not run.
+    failures : list of str
+        Signs that the pose is wrong; empty if there are none.
     """
 
     rotation: np.ndarray
@@ -42,6 +56,9 @@ class RigidAlignment:
     source_transformed: np.ndarray
     history: list[dict[str, Any]]
     inlier_matches: tuple | None
+    refinement: dict[str, Any] | None = None
+    search: dict[str, Any] | None = None
+    failures: list[str] = field(default_factory=list)
 
     def transform(self, points=None) -> np.ndarray:
         """
@@ -92,7 +109,7 @@ class NonRigidAlignment:
     kernel_variance : float
         Variance sigma^2 of the Gaussian kernel of the point likelihood, in squared coordinate units.
     outlier_weight : float
-        Mixture weight of the outlier component.
+        Mixture weight of the outlier component, for the target cells in the overlap.
     label_noise : float
         Probability that a domain label carries no information.
     smoothness : float
@@ -112,7 +129,9 @@ class NonRigidAlignment:
     entropy : (n_target,) array
         Entropy of the correspondence of each target cell, in nats.
     support : (n_source,) array
-        ``matched_mass`` relative to its mean.
+        ``matched_mass`` relative to its mean over the source cells in the overlap.
+    source_in_overlap, target_in_overlap : (n_source,), (n_target,) bool arrays
+        Cells that lie on tissue of the other section after the registration.
     cell_displacement_sd : (n_source,) array
         Posterior standard deviation of the displacement at the source cells (rms of the two components).
     score : float
@@ -122,7 +141,7 @@ class NonRigidAlignment:
     design_effect : float
         Factor by which the information was divided to account for spatially correlated residuals.
     point_accepted : bool
-        Whether the field of the point stage passed the check against the image fit.
+        Whether the field of the point stage passed the comparison with that of the image stage in the overlap.
     affine_parameters : (6,) array, optional
         Parameters of the affine stage: the 2 x 2 linear part (row by row) of the displacement as a function of the
         source position relative to the centroid in units of the source extent, then the displacement of the centroid.
@@ -134,11 +153,25 @@ class NonRigidAlignment:
     point_history : list of dict
         One entry per iteration of the point stage with ``iteration``, ``sigma``, ``outlier_weight``, ``label_noise``,
         ``smoothness``, ``max_change``, ``log_likelihood``, ``gain``, ``n_neighbours`` and ``min_jacobian``. If the
-        result was checked against the image fit, a last entry has ``energy_image_stage``, ``energy_point_stage`` and
+        result was compared with the image stage, a last entry has ``mismatch_image_stage`` and
+        ``mismatch_point_stage``, the mean squared differences of the domain composition in the overlap, and
         ``accepted``.
     selection : dict, optional
         Filled when the deformation scale was chosen automatically: ``parameter``, ``scores`` (held-out score of every
         candidate) and ``chosen``.
+    checks : dict
+        Source before and after the registration. ``shift`` is the length of the mean displacement relative to the
+        extent. ``overlap_before`` and ``overlap_after`` are the shares of the source cells on target tissue.
+        ``agreement_before`` and ``agreement_after`` compare the domains of these cells and their nearest target cells
+        (1: equal, 0: chance level, NaN without domains).
+    failures : list of str
+        Signs in ``checks`` that the registration failed; empty if there are none. In a stack, those of the rigid
+        alignment of the pair come first.
+    partial_overlap : dict, optional
+        Choice of the settings for partial overlaps: whether they were ``used`` and the ``reason``. With the automatic
+        choice also the ``overlap`` before the registration (smaller of the shares of both sections) and, if they were
+        tested, the agreement of the domains with (``agreement_partial``) and without them (``agreement_whole``).
+        ``None`` with ``PairwiseConfig(partial_overlap="never")``.
     """
 
     lattice: Lattice
@@ -164,6 +197,8 @@ class NonRigidAlignment:
     outlier_probability: np.ndarray
     entropy: np.ndarray
     support: np.ndarray
+    source_in_overlap: np.ndarray
+    target_in_overlap: np.ndarray
     cell_displacement_sd: np.ndarray
     score: float
     clipped_fraction: float
@@ -175,6 +210,9 @@ class NonRigidAlignment:
     point_history: list = field(default_factory=list)
 
     selection: dict | None = None
+    partial_overlap: dict[str, Any] | None = None
+    checks: dict = field(default_factory=dict)
+    failures: list[str] = field(default_factory=list)
 
     def _points_or_source(self, points) -> np.ndarray:
         """``points`` as a float array, or the source cells if ``None``."""

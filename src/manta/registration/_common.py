@@ -1,6 +1,8 @@
 """Internal helpers shared by the registration and reconstruction steps."""
 import numpy as np
 
+from scipy.spatial import cKDTree
+
 from ..core.graph import median_spacing
 
 
@@ -10,6 +12,38 @@ def _occupied_area(points: np.ndarray, spacing: float | None = None) -> float:
     pixel = 2.0 * spacing
     index = np.floor((points - points.min(0)) / pixel).astype(np.int64)
     return float(len(np.unique(index[:, 0] * 1_000_003 + index[:, 1])) * pixel ** 2)
+
+
+def _thin(points: np.ndarray, n_cells: int, seed: int) -> np.ndarray:
+    """Rows of at most ``n_cells`` random cells, in their original order."""
+    if len(points) <= n_cells:
+        return np.arange(len(points))
+    return np.sort(np.random.default_rng(seed).choice(len(points), n_cells, replace=False))
+
+
+def _overlap(warped_source: np.ndarray, target: np.ndarray, source_spacing: float, target_spacing: float,
+             reach: float = 4.0) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Source and target cells that lie on tissue of the other section: (n_source,) and (n_target,) boolean arrays.
+
+    A cell lies on tissue if the nearest cell of the other section is within ``reach`` of its cell spacings. At
+    uniform density, less than one cell in 10,000 inside the tissue is farther away.
+    """
+    to_target, _ = cKDTree(target).query(warped_source, distance_upper_bound=reach * target_spacing)
+    to_source, _ = cKDTree(warped_source).query(target, distance_upper_bound=reach * source_spacing)
+    return np.isfinite(to_target), np.isfinite(to_source)
+
+
+def _overlap_mixture(source_in_overlap: np.ndarray, target_in_overlap: np.ndarray, target_area: float) -> tuple[np.ndarray, float]:
+    """
+    Weights of the source cells and area of the outlier component for a mixture that describes the overlap only.
+
+    The E-step gives every source cell the prior weight 1 / n_source and spreads the outliers over the target. If a part
+    of the source has no counterpart, this makes the other cells look like outliers. The returned weights turn the
+    prior weight into 1 / (number of source cells in the overlap); the returned area is that of the overlap.
+    """
+    weights = np.full(len(source_in_overlap), len(source_in_overlap) / max(int(source_in_overlap.sum()), 1))
+    return weights, target_area * max(float(target_in_overlap.mean()), 1.0 / len(target_in_overlap))
 
 
 def _smoothness_from_scale(n_control: int, extent: float, scale: float) -> float:

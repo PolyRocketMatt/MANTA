@@ -13,3 +13,10 @@ dist/
 
 # Notebooks are kept locally
 notebooks/
+
+# Outputs are from internal runs
+outputs/
+
+# Agentic/Claude
+.claude/
+AGENTS.md

@@ -13,7 +13,7 @@ from .domains import DomainModel
 from .metrics.truth import registration_error
 from .preprocessing import JointRepresentation, center, fit_joint_representation
 from .reconstruction.pipeline import Reconstruction, reconstruct
-from .registration import NonRigidAlignment, RigidAlignment, align_non_rigid, align_rigid
+from .registration import AlignmentWarning, NonRigidAlignment, RigidAlignment, align_non_rigid, align_rigid
 from .utils import set_seed
 
 
@@ -32,6 +32,7 @@ __all__ = [
     "align_non_rigid",
     "RigidAlignment",
     "NonRigidAlignment",
+    "AlignmentWarning",
     "reconstruct",
     "Reconstruction",
     "registration_error",

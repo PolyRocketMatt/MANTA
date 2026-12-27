@@ -26,6 +26,9 @@ from ..core.bspline import Lattice
 from ..core.mesh import Mesh
 
 
+_TISSUE = 0.05      # smallest blurred density of a pixel with tissue, relative to the mean density of the section
+
+
 def _affine_jacobian(normalised_nodes: np.ndarray) -> np.ndarray:
     """Jacobian (2 n_control, 6) of the flattened field (x and y interleaved) with respect to the affine parameters."""
     n_control = len(normalised_nodes)
@@ -211,8 +214,8 @@ def _image_stage(
     info : dict
         ``noise_variance``, ``pixels_per_noise_sample``, ``mesh_shape``, ``history`` (one entry per alternation),
         ``weights`` (robust weight of every pixel), ``affine_parameters`` (only with ``affine``) and
-        ``energy(warped_source)``, a function that evaluates the data term at arbitrary warped source positions with
-        the final robust weights and noise variance.
+        ``composition_mismatch(warped_source, reference)``, a function that compares the domain composition of the
+        source at arbitrary warped positions with the target, where the warped source ``reference`` overlaps the target.
     """
     backend = get_backend(backend)
     use_mesh_kernels = getattr(backend, "name", "") == "numpy"
@@ -265,15 +268,16 @@ def _image_stage(
 
     # Initial residual level, occupied pixels and robust pixel weights (Student-t scale mixture)
     current_image = density_image(warp(coefficients))
-    occupied = (current_image[..., 0] + target_image[..., 0]) > 0.05
-    n_occupied_values = max(int(backend.sum(occupied)) * target_image.shape[2], 1)
+    occupied = (current_image[..., 0] + target_image[..., 0]) > _TISSUE
     pixel_weights = backend.asarray(np.ones(tuple(target_image.shape[:2]) + (1,)))
     overlap = None
     if overlap_mask:
-        both = (backend.to_numpy(current_image[..., 0]) > 0.05) & (backend.to_numpy(target_image[..., 0]) > 0.05)
+        both = (backend.to_numpy(current_image[..., 0]) > _TISSUE) & (backend.to_numpy(target_image[..., 0]) > _TISSUE)
         both = binary_dilation(both, iterations=max(1, int(round(config.overlap_dilation * sigma / pixel_size))))
         overlap = backend.asarray(both[..., None].astype(float))
         pixel_weights = pixel_weights * overlap
+        occupied = occupied & (overlap[..., 0] > 0)             # the noise is that of the pixels in the likelihood
+    n_occupied_values = max(int(backend.sum(occupied)) * target_image.shape[2], 1)
     squared_difference = device_channel_weights * (current_image - target_image) ** 2
     noise_variance = max(float(backend.sum(squared_difference[occupied]) / n_occupied_values), 1e-12)
 
@@ -365,16 +369,21 @@ def _image_stage(
                  objective=float(result.fun), min_weight=float(pixel_weights.min()))
         )
 
-    # Data term with frozen robust weights and noise variance
-    final_weights, final_noise_variance = pixel_weights, noise_variance
+    def composition_mismatch(warped_source, reference):
+        """
+        Mean squared difference of the domain composition over the pixels where ``reference`` overlaps the target.
 
-    def energy(warped_source):
-        """Data term at arbitrary warped source positions."""
-        warped = backend.asarray(warped_source) if not use_mesh_kernels else np.asarray(warped_source, float)
-        residual = density_image(warped) - target_image
-        return 0.5 * float(backend.sum(final_weights * device_channel_weights * residual ** 2)) / (
-            final_noise_variance * pixels_per_noise_sample
-        )
+        The composition is the share of every domain among the cells around a pixel. It does not depend on the cell
+        density, and pixels of the overlap that lose their tissue count as completely different. Without domains the
+        densities are compared.
+        """
+        as_array = (lambda points: np.asarray(points, float)) if use_mesh_kernels else backend.asarray
+        overlap_pixels = (density_image(as_array(reference))[..., 0] > 0.5) & (target_image[..., 0] > 0.5)
+        moved, fixed, weights = density_image(as_array(warped_source))[overlap_pixels], target_image[overlap_pixels], device_channel_weights
+        if n_channels > 1:
+            moved, fixed = (values[:, 1:] / values[:, :1].clip(0.5) for values in (moved, fixed))
+            weights = weights[1:]
+        return float(backend.sum(weights * (moved - fixed) ** 2)) / max(len(moved), 1)
 
     info = dict(
         noise_variance=noise_variance,
@@ -382,7 +391,7 @@ def _image_stage(
         mesh_shape=mesh.shape,
         history=history,
         weights=backend.to_numpy(pixel_weights)[..., 0],
-        energy=energy,
+        composition_mismatch=composition_mismatch,
     )
     if affine:
         info["affine_parameters"] = parameters.copy()

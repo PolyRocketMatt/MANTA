@@ -4,7 +4,8 @@ Non-rigid probabilistic registration of a source section onto a target section.
 One displacement field (cubic B-spline lattice with a smoothness prior) generates the target from the source. It is
 fitted in two stages. The image stage maximises an annealed, robust image likelihood of blurred multi-channel domain
 densities, after a global affine fit. The point stage refines the field with a point likelihood with latent
-correspondences and outliers (variational EM); its result is kept only if it does not degrade the image fit. The
+correspondences and outliers (variational EM); its result is kept only if the domains do not agree less where the
+sections overlap. The mixture of the point stage describes the overlap; cells outside it have no candidates. The
 posterior is the Laplace approximation with the observed information (Louis' identity), divided by the spatial design
 effect of the residuals.
 
@@ -29,11 +30,16 @@ from ..backend import get_backend, Backend
 from ..config import PairwiseConfig
 from ..core.bspline import Lattice
 from ..core.graph import median_spacing
-from ._common import _smoothness_from_scale, _occupied_area, _stack_coefficients, _channels
+from ._checks import _check, _warn, _without_warnings
+from ._common import _channels, _occupied_area, _overlap, _overlap_mixture, _smoothness_from_scale, _stack_coefficients, _thin
 from ._estep import _estep_knn
 from ._image import _auto_schedule, _image_stage, _rotation_search
 from ._posterior import _design_effect, _observed_information
 from .result import NonRigidAlignment
+
+
+_TEST_CELLS = 20_000        # cells per section in the quick test of the settings for partial overlaps
+_CLEARLY_BETTER = 0.02      # difference in the agreement of the domains, between 0 (chance) and 1
 
 
 def _bending_matrices(lattice: Lattice):
@@ -105,8 +111,18 @@ def align_non_rigid(
     NonRigidAlignment
         ``transform()`` gives the aligned source positions.
 
+    Warns
+    -----
+    AlignmentWarning
+        If the result is probably wrong: the field moves the whole source far, the domains agree less than before, or
+        the sections hardly overlap. The messages are also in ``failures``, the measurements in ``checks``.
+
     Notes
     -----
+    With ``config.partial_overlap="auto"``, the overlap of the sections is measured first. If it is low, the settings for
+    partial overlaps are used, unless a quick test on a part of the cells shows that the domains agree better without
+    them. ``partial_overlap`` of the result reports the choice.
+
     If ``config.auto_deformation_scale`` lists candidates, the registration is run once for each of them without a
     part of the target cells. The candidate with the highest likelihood of the held-out cells is then used for the
     registration of all cells, and the comparison is stored in ``selection``.
@@ -116,14 +132,22 @@ def align_non_rigid(
     >>> result = manta.align_non_rigid(rigid.source_transformed, target_coords)
     >>> aligned = result.transform()
     """
-    if config is not None and config.auto_deformation_scale:
+    config = config or PairwiseConfig()
+    if config.partial_overlap != "never":
+        config, choice = _choose_overlap_settings(source_coords, target_coords, source_posteriors, target_posteriors,
+                                                  domain_frequencies, memberships, config, lattice, extent, transform, backend)
+        result = align_non_rigid(source_coords, target_coords, source_posteriors, target_posteriors, domain_frequencies,
+                                 memberships, config, lattice=lattice, extent=extent, spacing=spacing, transform=transform,
+                                 callback=callback, backend=backend, verbose=verbose)
+        result.partial_overlap = choice
+        return result
+    if config.auto_deformation_scale:
         return _select_deformation_scale(source_coords, target_coords, source_posteriors, target_posteriors,
                                          domain_frequencies, memberships, config, lattice=lattice, extent=extent,
                                          spacing=spacing, transform=transform, callback=callback, backend=backend,
                                          verbose=verbose)
 
     backend = get_backend(backend)
-    config = config or PairwiseConfig()
     use_residual_prior = config.rotation_search if config.prior_on_residual is None else config.prior_on_residual
 
     # Inputs: coordinates, domain posteriors and the domain hierarchy
@@ -141,8 +165,8 @@ def align_non_rigid(
     lower, upper = all_points.min(0), all_points.max(0)
     extent = float(extent) if extent is not None else float((upper - lower).max())
     spacing = float(spacing) if spacing is not None else median_spacing(source)
-    source_area = _occupied_area(source, median_spacing(source))
-    target_area = _occupied_area(target, median_spacing(target))
+    spacings = median_spacing(source), median_spacing(target)
+    source_area, target_area = _occupied_area(source, spacings[0]), _occupied_area(target, spacings[1])
     if lattice is None:
         lattice = Lattice.from_bounds(lower - 0.05 * extent, upper + 0.05 * extent, config.lattice_start * extent)
     lattice_history = [lattice]
@@ -174,7 +198,7 @@ def align_non_rigid(
         refinements, domain_levels = list(config.image_refinements), list(config.image_domain_levels)
 
     # Image stage (affine at the coarsest level, then B-spline), annealed over the blur widths
-    image_energy = None
+    composition_mismatch = None
     for level, sigma in tqdm(enumerate(sigmas), total=len(sigmas), desc="Computing image likelihood",
                              disable=not verbose):
         refine_to(refinements[level])
@@ -223,7 +247,7 @@ def align_non_rigid(
             prior_precision, reference_coefficients, source_area, target_area, config,
             overlap_mask=config.overlap_mask, backend=backend,
         )
-        image_energy = info["energy"]
+        composition_mismatch = info["composition_mismatch"]
         image_history.append(
             dict(level=level, sigma=sigma, n_parameters=2 * lattice.n_control, n_domains=n_domain_channels,
                  noise_variance=info["noise_variance"], pixels_per_noise_sample=info["pixels_per_noise_sample"],
@@ -260,10 +284,12 @@ def align_non_rigid(
         # E-step: responsibilities over the nearest warped source cells and the outlier component
         sigma = np.sqrt(kernel_variance)
         warped_source = source + basis @ coefficients
-        source_weights = np.exp(-positional_variance / kernel_variance)
+        in_overlap = _overlap(warped_source, target, *spacings)
+        overlap_weights, overlap_area = _overlap_mixture(*in_overlap, target_area)
+        source_weights = overlap_weights * np.exp(-positional_variance / kernel_variance)
         n_neighbours = _n_neighbours(n_source, source_area, sigma, config)
         statistics = backend.estep_knn(warped_source, source_weights, source_level_posteriors, target_level_posteriors,
-                                       level_frequencies, target, sigma, outlier_weight, label_noise, target_area,
+                                       level_frequencies, target, sigma, outlier_weight, label_noise, overlap_area,
                                        n_neighbours)
         matched_mass, matched_sum = statistics["matched_mass"], statistics["matched_sum"]
         matched_square_sum = statistics["matched_square_sum"]
@@ -299,8 +325,8 @@ def align_non_rigid(
         kernel_variance = max(squared_error / (2 * total_matched), kernel_variance_floor)
         prior_a, prior_b = config.outlier_weight_prior
         if has_domains:
-            n_outliers = statistics["outlier_probability"].sum()
-            outlier_weight = float(np.clip((n_outliers + prior_a - 1) / (n_target + prior_a + prior_b - 2), 1e-3, 0.5))
+            outliers = statistics["outlier_probability"][in_overlap[1]]
+            outlier_weight = float(np.clip((outliers.sum() + prior_a - 1) / (len(outliers) + prior_a + prior_b - 2), 1e-3, 0.5))
         else:
             outlier_weight = config.outlier_weight_init
 
@@ -331,27 +357,30 @@ def align_non_rigid(
         if iteration >= 2 and max_change < config.point_tolerance * spacing:
             break
 
-    # The point stage must not degrade the finest image fit
+    # The point stage must not make the domains agree less where the sections overlap
     accepted = True
-    if n_iterations > 0 and config.point_mode == "auto" and image_energy is not None:
-        energy_image_stage = image_energy(source + image_stage_lattice.displacement(source, image_stage_coefficients))
-        energy_point_stage = image_energy(source + basis @ coefficients)
-        accepted = energy_point_stage <= (1.0 + config.point_gate_tolerance) * energy_image_stage
+    if n_iterations > 0 and config.point_mode == "auto" and composition_mismatch is not None:
+        image_stage_source = source + image_stage_lattice.displacement(source, image_stage_coefficients)
+        mismatch_image_stage = composition_mismatch(image_stage_source, image_stage_source)
+        mismatch_point_stage = composition_mismatch(source + basis @ coefficients, image_stage_source)
+        accepted = mismatch_point_stage <= (1.0 + config.point_gate_tolerance) * mismatch_image_stage
         if not accepted:
             coefficients = image_stage_coefficients
             lattice = image_stage_lattice
             basis = lattice.basis(source)
             if verbose:
-                print(f"point stage rejected: image energy {energy_point_stage:.1f} > {energy_image_stage:.1f}")
-        point_history.append(dict(energy_image_stage=float(energy_image_stage),
-                                  energy_point_stage=float(energy_point_stage), accepted=bool(accepted)))
+                print(f"point stage rejected: domain mismatch {mismatch_point_stage:.3g} > {mismatch_image_stage:.3g}")
+        point_history.append(dict(mismatch_image_stage=float(mismatch_image_stage),
+                                  mismatch_point_stage=float(mismatch_point_stage), accepted=bool(accepted)))
 
     # Laplace posterior: final responsibilities and the field on a lattice of at most max_posterior_points
     sigma = np.sqrt(kernel_variance)
     warped_source = source + basis @ coefficients
     n_neighbours = _n_neighbours(n_source, source_area, sigma, config)
-    statistics = backend.estep_knn(warped_source, np.ones(n_source), source_level_posteriors, target_level_posteriors,
-                                   level_frequencies, target, sigma, outlier_weight, label_noise, target_area,
+    in_overlap = _overlap(warped_source, target, *spacings)
+    overlap_weights, overlap_area = _overlap_mixture(*in_overlap, target_area)
+    statistics = backend.estep_knn(warped_source, overlap_weights, source_level_posteriors, target_level_posteriors,
+                                   level_frequencies, target, sigma, outlier_weight, label_noise, overlap_area,
                                    n_neighbours, return_pairs=True)
     small_lattices = [candidate for candidate in lattice_history if candidate.n_control <= config.max_posterior_points]
     posterior_lattice = small_lattices[-1] if small_lattices else lattice_history[0]
@@ -424,7 +453,9 @@ def align_non_rigid(
         matched_sum=statistics["matched_sum"],
         outlier_probability=statistics["outlier_probability"],
         entropy=statistics["entropy"],
-        support=statistics["matched_mass"] / max(total_matched / n_source, 1e-12),
+        support=statistics["matched_mass"] / max(total_matched / max(in_overlap[0].sum(), 1), 1e-12),
+        source_in_overlap=in_overlap[0],
+        target_in_overlap=in_overlap[1],
         cell_displacement_sd=np.zeros(n_source),        # set below from the posterior
         score=statistics["gain"],
         clipped_fraction=clipped_fraction,
@@ -437,8 +468,59 @@ def align_non_rigid(
     )
 
     result.cell_displacement_sd = result.displacement_sd(source)
+    start = source if transform is None else source @ np.asarray(transform[0], float).T + np.asarray(transform[1], float)
+    result.checks, result.failures = _check(start, result.transform(), target, source_level_posteriors, target_level_posteriors,
+                                            extent, spacings)
+    _warn(result.failures)
     backend.clear_cache()
     return result
+
+
+def _choose_overlap_settings(source_coords, target_coords, source_posteriors, target_posteriors, domain_frequencies,
+                             memberships, config: PairwiseConfig, lattice, extent, transform, backend) -> tuple[PairwiseConfig, dict]:
+    """
+    Resolve ``config.partial_overlap``: (settings with ``partial_overlap="never"``, summary of the choice).
+
+    The settings for partial overlaps keep the source close to its rigid pose. This prevents that it slides over the
+    target, but strongly deformed sections need more freedom. If the overlap is low, both settings are therefore tested
+    on at most ``_TEST_CELLS`` cells per section, without the point stage. The settings for partial overlaps are used
+    unless the test without them gives a sound result in which the domains agree better.
+    """
+    whole = replace(config, partial_overlap="never")
+    partial = replace(whole, overlap_mask=True, magnitude_scale=min(config.magnitude_scale, config.partial_magnitude_scale))
+    if config.partial_overlap == "always":
+        return partial, dict(used=True, reason="set by the configuration")
+    if config.partial_overlap != "auto":
+        raise ValueError(f"partial_overlap must be 'auto', 'always' or 'never', not {config.partial_overlap!r}")
+    if config.overlap_mask or config.rotation_search:
+        return whole, dict(used=False, reason="overlap_mask or rotation_search is set")
+
+    source, target = np.asarray(source_coords, float), np.asarray(target_coords, float)
+    start = source if transform is None else source @ np.asarray(transform[0], float).T + np.asarray(transform[1], float)
+    in_overlap = _overlap(start, target, median_spacing(source), median_spacing(target))
+    choice: dict = dict(used=False, overlap=float(min(cells.mean() for cells in in_overlap)))
+    if choice["overlap"] >= config.partial_overlap_below:
+        return whole, choice | dict(reason="the sections overlap almost completely")
+    if source_posteriors is None or not config.use_domains:
+        return partial, choice | dict(used=True, reason="low overlap; without domains there is no test")
+
+    # Quick test of both settings on a part of the cells
+    rows = [_thin(points, _TEST_CELLS, config.seed) for points in (source, target)]
+    if extent is None:
+        points = np.concatenate([source, target])
+        extent = float((points.max(0) - points.min(0)).max())
+    tests = {}
+    for name, settings in (("partial", partial), ("whole", whole)):
+        settings = replace(settings, point_mode="never", max_posterior_points=1, auto_deformation_scale=None)
+        with _without_warnings():
+            tests[name] = align_non_rigid(source[rows[0]], target[rows[1]], source_posteriors[rows[0]], target_posteriors[rows[1]],
+                                          domain_frequencies, memberships, settings, lattice=lattice, extent=extent,
+                                          transform=transform, backend=backend, verbose=False)
+    agreement = {name: test.checks["agreement_after"] for name, test in tests.items()}
+    used = bool(tests["whole"].failures) or not agreement["whole"] > agreement["partial"] + _CLEARLY_BETTER
+    reason = "low overlap" if used else "low overlap, but the domains agree better without the settings for partial overlaps"
+    choice |= dict(used=used, agreement_partial=agreement["partial"], agreement_whole=agreement["whole"], reason=reason)
+    return (partial if used else whole), choice
 
 
 def _select_deformation_scale(
@@ -488,10 +570,11 @@ def _select_deformation_scale(
     scores = {}
     for scale in tqdm(config.auto_deformation_scale, desc="Selecting the deformation scale", disable=not verbose):
         candidate_config = replace(config, deformation_scale=float(scale), auto_deformation_scale=None)
-        result = align_non_rigid(source_coords, target[~held_out], source_posteriors,
-                                 target_posteriors[~held_out] if has_domains else None, domain_frequencies,
-                                 memberships, candidate_config, lattice=lattice, extent=extent, spacing=spacing,
-                                 transform=transform, backend=backend, verbose=False)
+        with _without_warnings():
+            result = align_non_rigid(source_coords, target[~held_out], source_posteriors,
+                                     target_posteriors[~held_out] if has_domains else None, domain_frequencies,
+                                     memberships, candidate_config, lattice=lattice, extent=extent, spacing=spacing,
+                                     transform=transform, backend=backend, verbose=False)
         if has_domains:
             merge = hierarchy[min(config.point_domain_level, len(hierarchy) - 1)]
             source_level_posteriors = source_posteriors @ merge
@@ -500,10 +583,12 @@ def _select_deformation_scale(
         else:
             source_level_posteriors = np.ones((len(result.source_coords), 1))
             target_level_posteriors, level_frequencies = np.ones((int(held_out.sum()), 1)), np.ones(1)
-        statistics = _estep_knn(result.transform(), np.ones(len(result.source_coords)), source_level_posteriors,
+        overlap_weights, overlap_area = _overlap_mixture(result.source_in_overlap, result.target_in_overlap,
+                                                         _occupied_area(target[~held_out]))
+        statistics = _estep_knn(result.transform(), overlap_weights, source_level_posteriors,
                                 target_level_posteriors, level_frequencies, target[held_out],
                                 float(np.sqrt(result.kernel_variance)), result.outlier_weight, result.label_noise,
-                                _occupied_area(target[~held_out]), 16)
+                                overlap_area, 16)
         scores[float(scale)] = float(statistics["gain"])
 
     # Refit with the best candidate on all cells
