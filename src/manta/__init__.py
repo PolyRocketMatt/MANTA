@@ -2,9 +2,10 @@
 MANTA: Multi-scale Alignment for N-dimensional Transcriptome Assembly.
 
 Registration of spatial-transcriptomics sections and their assembly into a 3D reconstruction. The names below are the
-public interface; figures are in :mod:`manta.plotting` and evaluation measures in :mod:`manta.metrics`.
+public interface; figures are in :mod:`manta.plotting`, evaluation measures in :mod:`manta.metrics` and automated pipelines in
+:mod:`manta.pipeline`.
 """
-from . import metrics, plotting
+from . import metrics, pipeline, plotting
 from ._version import __version__
 from .backend import available_backends, get_backend, set_backend
 from .config import DomainConfig, PairwiseConfig, RepresentationConfig, StackConfig
@@ -42,4 +43,5 @@ __all__ = [
     "set_seed",
     "plotting",
     "metrics",
+    "pipeline",
 ]

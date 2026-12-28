@@ -5,7 +5,7 @@ import numpy as np
 
 from ._cells import cell_points, common_limits, subsample
 from ._figure import plot_function
-from ._marks import Axis, Bars, Line, Panel, Points, segments
+from ._marks import Arrows, Axis, Bars, Line, Panel, Points, segments
 from ._theme import get_theme
 from .alignment import plot_overlay
 
@@ -18,7 +18,7 @@ def _bin_label(size: float) -> str:
 
 
 @plot_function
-def plot_rigid_matches(passes, target, max_points: int | None = 6000) -> list[list[Panel]]:
+def plot_rigid_matches(passes, target, max_points: int | None = 6000, arrows: bool = False) -> list[list[Panel]]:
     """
     Matched bins of every pass: accepted (top) and rejected (bottom).
 
@@ -30,6 +30,8 @@ def plot_rigid_matches(passes, target, max_points: int | None = 6000) -> list[li
         Positions of the target cells.
     max_points : int, optional
         Random subset of this size per section in the background.
+    arrows : bool
+        Draw every match as an arrow from the source bin to the target bin instead of a line.
     """
     theme = get_theme()
     axes = common_limits(target, *(entry["before"] for entry in passes))
@@ -43,7 +45,10 @@ def plot_rigid_matches(passes, target, max_points: int | None = 6000) -> list[li
                           scalebar=None if row + column == 0 else 0)
             for coords in (target, entry["before"]):
                 panel.marks.append(cell_points(coords, subsample(len(coords), max_points), color="#DCDCDC", s=0.16))
-            panel.marks += [segments(source_bins[:, 0], source_bins[:, 1], target_bins[:, 0], target_bins[:, 1], color=color, width=0.8, label=f"{word} match"),
+            lines = segments(source_bins[:, 0], source_bins[:, 1], target_bins[:, 0], target_bins[:, 1], color=color, width=0.8, label=f"{word} match")
+            if arrows:
+                lines = Arrows(*source_bins.T, *(target_bins - source_bins).T, color=color, width=1.5, label=f"{word} match" if keep.any() else None)
+            panel.marks += [lines,
                             Points(source_bins[:, 0], source_bins[:, 1], color=theme.source, size=2.6, edge="white", edge_width=0.25, label="source bin",
                                    hover={"similarity": entry["similarity"][keep], "residual (µm)": entry["residual"][keep]}),
                             Points(target_bins[:, 0], target_bins[:, 1], color=theme.target, size=2.6, edge="white", edge_width=0.25, label="target bin",

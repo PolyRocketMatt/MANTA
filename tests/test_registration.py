@@ -167,6 +167,43 @@ def test_automatic_deformation_scale(sections, domain_arguments, fast_config, do
     assert np.linalg.norm(result.transform() - a.coords, axis=1).mean() < 120            # 370 um without the transform
 
 
+def test_positions_and_scores_do_not_depend_on_the_posterior(sections, domain_arguments, fast_config, monkeypatch):
+    """The posterior can be left out, as the comparison of the deformation scales does."""
+    a, b = sections
+    posteriors, frequencies, memberships = domain_arguments(sections)
+    arguments, align, received = (a.coords, b.coords, *posteriors, frequencies, memberships), pairwise_non_rigid.align_non_rigid, []
+    with_posterior, without = (align(*arguments, fast_config(max_posterior_points=points), verbose=False) for points in (1200, 0))
+    for name in ("coefficients", "kernel_variance", "outlier_weight", "label_noise", "source_in_overlap", "target_in_overlap", "score", "support"):
+        np.testing.assert_array_equal(getattr(with_posterior, name), getattr(without, name))
+    assert without.checks == with_posterior.checks and without.posterior_covariance is None and without.posterior_lattice is None
+    assert np.isnan(without.cell_displacement_sd).all() and np.isfinite(with_posterior.cell_displacement_sd).all()
+
+    def fit(*args, **kwargs):
+        """Registration that always computes the posterior."""
+        received.append(args[6].max_posterior_points)
+        return align(*args[:6], replace(args[6], max_posterior_points=1200), **kwargs)
+
+    config = fast_config(auto_deformation_scale=(0.001, 0.02), partial_overlap="never")
+    scores = align(*arguments, config, verbose=False).selection["scores"]
+    monkeypatch.setattr(pairwise_non_rigid, "align_non_rigid", fit)
+    assert align(*arguments, config, verbose=False).selection["scores"] == scores
+    assert received == [0, 0, 1200]                                                     # the final registration has a posterior
+
+
+def test_flexibility_compares_the_learned_smoothness_with_the_setting(sections, fast_config):
+    """The prior precision falls with the square of the deformation scale, so the ratio is that of two scales."""
+    a, b = sections
+    extent = float(np.ptp(np.concatenate([a.coords, b.coords]), axis=0).max())
+    found = {scale: manta.align_non_rigid(a.coords, b.coords, config=fast_config(deformation_scale=scale), verbose=False) for scale in (0.001, 0.02)}
+    for scale, result in found.items():
+        n = result.lattice.n_control
+        implied = np.sqrt((n - 3) / result.smoothness / ((4 * np.pi / extent) ** 4 * extent ** 2 / 2)) / extent
+        assert result.checks["flexibility"] == pytest.approx(implied / scale)
+    assert found[0.001].checks["flexibility"] > found[0.02].checks["flexibility"]
+    for changes in (dict(point_mode="never"), dict(learn_smoothness=False)):
+        assert np.isnan(manta.align_non_rigid(a.coords, b.coords, config=fast_config(**changes), verbose=False).checks["flexibility"])
+
+
 def test_candidate_scales_are_fitted_with_the_transform(sections, fast_config, monkeypatch):
     """Every candidate and the final registration start at the given transform."""
     a, b = sections

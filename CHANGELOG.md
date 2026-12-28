@@ -3,6 +3,52 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+This version aligns two sections automatically and writes a quality-control report about the result. **With the default settings, the
+results of the existing functions do not change.**
+
+### Added
+
+- `manta.pipeline`, automated pipelines that choose their settings from the data and record every decision:
+  - `manta.pipeline.align(source, target)` aligns two sections given as AnnData or `Slice`. It finds the positions and the raw counts, matches
+    the genes by name, and runs all steps up to the non-rigid alignment. `aligned` holds the positions in the frame of the target as it was
+    given, and `transform()` moves any other points of the source.
+  - A setting keeps its default unless a rule has a reason to change it: sections with few cells get fewer domains and larger bins, and the
+    input pose is kept if the sections agree better there than after the rigid alignment. Values set by hand always win. `decisions` lists
+    every setting with its origin and reason.
+  - `verdict` is "passed", "review" or "failed", `reasons` says why, and `checks` lists all measurements with their limits. An
+    `AlignmentWarning` is issued unless the verdict is "passed". "passed" means that no sign of a failure was found, not that the alignment is
+    proven to be right.
+  - `Pipeline`, `Step` and `PipelineRun` are the parts from which other pipelines can be built. The steps up to the domains work on any number
+    of sections.
+- A flexibility test in the pipeline, because a displacement field that is too stiff can fail without any other sign. The fit with the default
+  `deformation_scale` learns from the cells how flexible the field should be. Only if this is more than 8 times the setting, or if
+  the fit learned nothing, three values are compared on held-out cells. The stiffest one that explains them about as well as the best is used.
+  - This saves most of the run time if the default is flexible enough: for two mouse-brain sections on a GPU, the non-rigid step took 17 s
+    instead of 61 s with a comparison every time. If the comparison is needed, the first fit comes on top.
+  - The limit was calibrated on one artificially warped mouse-brain section, so a much stronger warp can pass unnoticed.
+- A quality-control report, `report("report.html")`: one HTML file that works offline. It needs the `plotly` extra.
+  - It shows the verdict, all checks with their limits, the run time and the use of CPU, memory and GPU of every step, figures, all settings
+    with their reasons, and an animation of the alignment.
+  - A button exports all of it as a zip file: the page, the figures (SVG, PNG), the animation (MP4, if the browser can write videos), the
+    tables (CSV) and the records (JSON).
+- `provenance()` of a pipeline run returns how the result came about: every version of the data, identified by the SHA-256 of its content, and
+  the steps and settings that made it, in the PROV-JSON format of the W3C. The report shows it as a graph. `manta.pipeline.fingerprint` tells
+  whether data is the one that a record names.
+- `NonRigidAlignment.checks["flexibility"]`, the learned flexibility relative to `deformation_scale`. A value far above 1 means that the
+  field was set too stiff.
+- `selection` and `partial_overlap` of `NonRigidAlignment` hold the run time of these tests in `seconds`.
+- `manta.plotting.plot_slices` draws several slices side by side at the same scale, with one colour per slice.
+- `plot_rigid_matches(arrows=True)` draws every match as an arrow from the source to the target.
+- Tests of the pipeline and the report. The tests and a style check with `ruff` run on GitHub for `main`.
+
+### Changed
+
+- `PairwiseConfig(max_posterior_points=0)` leaves out the posterior, which saves time if only the positions are needed. The uncertainties are
+  then NaN or `None`. Before, 0 computed the posterior on the coarsest lattice.
+- `auto_deformation_scale` compares its candidates without their posterior, which is faster. The scores are the same.
+
 ## [2.2.0] - Released
 
 This version aligns sections that overlap only in part, warns about alignments that may have failed, and renders stacks in 3D.

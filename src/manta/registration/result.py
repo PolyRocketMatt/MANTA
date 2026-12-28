@@ -85,7 +85,8 @@ class NonRigidAlignment:
     The mode of the field is given by ``coefficients`` on ``lattice``. Its Laplace posterior is represented on
     ``posterior_lattice`` by ``posterior_coefficients`` and ``posterior_covariance``. The matrices and vectors of the
     posterior hold all x-components first, then all y-components. ``n_control`` is the number of control points of
-    ``lattice``, ``n_posterior`` that of ``posterior_lattice``.
+    ``lattice``, ``n_posterior`` that of ``posterior_lattice``. With ``PairwiseConfig(max_posterior_points=0)`` there is
+    no posterior: its lattice, vectors and matrices are ``None``, and the numbers that follow from it NaN.
 
     Attributes
     ----------
@@ -158,12 +159,14 @@ class NonRigidAlignment:
         ``accepted``.
     selection : dict, optional
         Filled when the deformation scale was chosen automatically: ``parameter``, ``scores`` (held-out score of every
-        candidate) and ``chosen``.
+        candidate), ``chosen`` and ``seconds`` (run time of the comparison).
     checks : dict
         Source before and after the registration. ``shift`` is the length of the mean displacement relative to the
         extent. ``overlap_before`` and ``overlap_after`` are the shares of the source cells on target tissue.
         ``agreement_before`` and ``agreement_after`` compare the domains of these cells and their nearest target cells
-        (1: equal, 0: chance level, NaN without domains).
+        (1: equal, 0: chance level, NaN without domains). ``flexibility`` is the deformation scale that matches the learned
+        smoothness, relative to the one that was set; far above 1 if the field was set too stiff (NaN if the smoothness
+        was not learned or the point stage was rejected).
     failures : list of str
         Signs in ``checks`` that the registration failed; empty if there are none. In a stack, those of the rigid
         alignment of the pair come first.
@@ -171,7 +174,7 @@ class NonRigidAlignment:
         Choice of the settings for partial overlaps: whether they were ``used`` and the ``reason``. With the automatic
         choice also the ``overlap`` before the registration (smaller of the shares of both sections) and, if they were
         tested, the agreement of the domains with (``agreement_partial``) and without them (``agreement_whole``).
-        ``None`` with ``PairwiseConfig(partial_overlap="never")``.
+        ``seconds`` is the run time of the choice. ``None`` with ``PairwiseConfig(partial_overlap="never")``.
     """
 
     lattice: Lattice

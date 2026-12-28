@@ -1,0 +1,6 @@
+target-version = "py314"
+line-length = 120
+
+[lint]
+select = ["E4", "E7", "E9", "F", "I"]  # import/statement style, syntax errors, unused or undefined names, import order
+ignore = ["E731", "E741"]              # lambda assignment, ambiguous names such as `l`

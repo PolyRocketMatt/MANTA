@@ -22,6 +22,12 @@ _SMALLEST_OVERLAP = 0.02
 # of mouse-brain sections, this was so for all 6 wrong poses and for 17 of the 116 good ones, mostly at 10 to 20 % overlap.
 _SMALLEST_MARGIN = 0.25
 
+# A field was set too stiff if the point stage learned a flexibility more than this many times the default deformation scale.
+# Slice 75 of the mouse brain warped by 100 to 500 um: the good fits with the default ended at 1.6 to 5.0, the failed ones
+# at 12.7 and 13.4. Slices 75 and 76 ended at 4.4. The ratio falls again if the scale is far too small for the warp
+# (2.5 for 500 um and a tenth of the default), so a much stronger warp than these can pass.
+_LARGEST_FLEXIBILITY = 8.0
+
 
 class AlignmentWarning(UserWarning):
     """A registration finished, but its result may be wrong."""

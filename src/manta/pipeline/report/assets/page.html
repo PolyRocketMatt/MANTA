@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MANTA quality control</title>
+<link rel="icon" href="%%logo%%">
+<style>
+@font-face { font-family: Inter; src: url("%%font%%") format("truetype"); font-weight: 400 700; font-style: normal; }
+%%style%%
+</style>
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="#verdict"><img src="%%logo%%" alt="MANTA" width="43" height="40"></a>
+  <nav aria-label="Sections of the report">
+    <a href="#overview">Overview</a>
+    <a href="#runtime">Runtime</a>
+    <a href="#checks">Checks</a>
+    <a href="#steps">Steps</a>
+    <a href="#diagnostics">Diagnostics</a>
+    <a href="#settings">Settings</a>
+    <a href="#provenance">Provenance</a>
+    <a href="#record">Record</a>
+  </nav>
+  <span id="pill" class="pill"></span>
+  <button type="button" id="export" class="export" title="This page, all figures, the animation, tables and records as one zip file">Export</button>
+</header>
+<main>
+  <section id="verdict" class="verdict">
+    <div class="statement">
+      <p class="kicker">Quality control</p>
+      <h1 id="title"></h1>
+      <div id="status" class="status"></div>
+      <ul id="reasons" class="reasons"></ul>
+    </div>
+    <dl id="highlights" class="highlights"></dl>
+  </section>
+
+  <section id="overview">
+    <h2>Pipeline Overview</h2>
+    <div class="flight">
+      <div id="progress" class="progress"><div class="rail"><i></i></div><ol></ol></div>
+      <div id="player" class="player"></div>
+    </div>
+  </section>
+
+  <section id="runtime">
+    <h2>Runtime</h2>
+    <p id="slowest" class="lead"></p>
+    <div id="times" class="times" role="img"><i class="cursor" hidden></i></div>
+  </section>
+
+  <section id="checks">
+    <h2>Checks</h2>
+    <p class="lead">The verdict follows from the checks with a limit. “Passed” means that no sign of a failure was found; <strong>it does not prove that the alignment is right.</strong></p>
+    <div id="judged"></div>
+    <h3>Measurements without a limit</h3>
+    <p class="lead">No limit is known that separates good from failed alignments for these values, so they do not count for the verdict.</p>
+    <div id="measured"></div>
+  </section>
+
+  <section id="steps">
+    <h2>Step by step</h2>
+    <div id="tabs" class="tabs" role="tablist" aria-label="Steps"></div>
+    <div id="panel" role="tabpanel" tabindex="0"></div>
+  </section>
+
+  <section id="diagnostics">
+    <h2>Diagnostics</h2>
+    <p class="lead">Drag a figure to move it. Hold Ctrl or ⌘ and turn the wheel to zoom.</p>
+    <nav id="contents" class="contents" aria-label="Figures"></nav>
+    <div id="figures"></div>
+  </section>
+
+  <section id="settings">
+    <h2>All settings</h2>
+    <div class="filter" role="group" aria-label="Settings to show">
+      <button type="button" data-show="changed" aria-pressed="true">Chosen by a rule or by you</button>
+      <button type="button" data-show="all" aria-pressed="false">All</button>
+      <input id="search" type="search" placeholder="Search settings" aria-label="Search settings">
+    </div>
+    <div id="table"></div>
+  </section>
+
+  <section id="provenance">
+    <h2>Provenance</h2>
+    <p class="lead">Every step (left) with the data that it read and made (right), identified by the SHA-256 of its content. Select a box to trace it back to its origin.</p>
+    <div class="origin">
+      <div class="sheet"><div id="graph" class="graph"></div></div>
+      <div id="details" class="details" aria-live="polite"></div>
+    </div>
+    <p class="save"><button type="button" id="save">Save as PROV-JSON</button><span>Standard format of the W3C, also from <code>run.provenance()</code>. The records of several alignments can be joined.</span></p>
+  </section>
+
+  <section id="record">
+    <h2>Record</h2>
+    <dl id="environment" class="environment"></dl>
+  </section>
+</main>
+<div id="tooltip" role="tooltip" hidden></div>
+<noscript><p class="lead">This report needs JavaScript. It runs in the page and loads nothing from the network.</p></noscript>
+<script>const PAGE = `<!DOCTYPE html>\n<html lang="en">\n${document.head.outerHTML}\n<body>${document.body.innerHTML}`;</script>
+<script type="application/json" id="content">%%content%%</script>
+%%figures%%
+<script>%%plotly%%</script>
+<script>
+%%player%%
+</script>
+<script>
+%%export%%
+</script>
+<script>
+%%report%%
+</script>
+</body>
+</html>

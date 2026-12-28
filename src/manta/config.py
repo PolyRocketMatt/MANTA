@@ -261,7 +261,8 @@ class PairwiseConfig:
     deflate_information : bool
         Divide the observed information by the spatial design effect of the residuals.
     max_posterior_points : int
-        The posterior is computed on the finest lattice with at most this many control points.
+        The posterior is computed on the finest lattice with at most this many control points. 0 leaves it out, which
+        saves time if only the positions are needed.
     use_domains : bool
         Use the domain posteriors, if given. Otherwise only the positions of the cells are matched.
     seed : int

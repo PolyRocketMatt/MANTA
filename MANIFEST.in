@@ -1,0 +1,1 @@
+recursive-include src/manta/pipeline/report/assets *

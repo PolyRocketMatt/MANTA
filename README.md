@@ -52,6 +52,7 @@ By default everything runs on the CPU, except the NMF: it uses PyTorch, on a GPU
 | Tissue domains | `manta.DomainModel` | `DomainConfig` |
 | Rigid alignment of two sections | `manta.align_rigid` | `PairwiseConfig` |
 | Non-rigid alignment of two sections | `manta.align_non_rigid` | `PairwiseConfig` |
+| Automated alignment of two sections, with a quality-control report | `manta.pipeline.align` | chosen from the data, or set by hand |
 | Whole stack | `manta.reconstruct` | all of the above and `StackConfig` |
 | Figures (Matplotlib or Plotly) | `manta.plotting` | `manta.plotting.set_theme` |
 

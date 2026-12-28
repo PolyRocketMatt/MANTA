@@ -19,6 +19,7 @@ Symbols of the method and their names in the code
     lambda   tear_weights     weight of every bending stencil
     alpha_0  ridge            precision of the ridge prior
 """
+import time
 from dataclasses import replace
 
 import numpy as np
@@ -134,8 +135,10 @@ def align_non_rigid(
     """
     config = config or PairwiseConfig()
     if config.partial_overlap != "never":
+        start = time.perf_counter()
         config, choice = _choose_overlap_settings(source_coords, target_coords, source_posteriors, target_posteriors,
                                                   domain_frequencies, memberships, config, lattice, extent, transform, backend)
+        choice["seconds"] = time.perf_counter() - start
         result = align_non_rigid(source_coords, target_coords, source_posteriors, target_posteriors, domain_frequencies,
                                  memberships, config, lattice=lattice, extent=extent, spacing=spacing, transform=transform,
                                  callback=callback, backend=backend, verbose=verbose)
@@ -373,7 +376,8 @@ def align_non_rigid(
         point_history.append(dict(mismatch_image_stage=float(mismatch_image_stage),
                                   mismatch_point_stage=float(mismatch_point_stage), accepted=bool(accepted)))
 
-    # Laplace posterior: final responsibilities and the field on a lattice of at most max_posterior_points
+    # Final responsibilities, then the Laplace posterior of the field on a lattice of at most max_posterior_points
+    with_posterior = config.max_posterior_points > 0
     sigma = np.sqrt(kernel_variance)
     warped_source = source + basis @ coefficients
     n_neighbours = _n_neighbours(n_source, source_area, sigma, config)
@@ -381,64 +385,72 @@ def align_non_rigid(
     overlap_weights, overlap_area = _overlap_mixture(*in_overlap, target_area)
     statistics = backend.estep_knn(warped_source, overlap_weights, source_level_posteriors, target_level_posteriors,
                                    level_frequencies, target, sigma, outlier_weight, label_noise, overlap_area,
-                                   n_neighbours, return_pairs=True)
-    small_lattices = [candidate for candidate in lattice_history if candidate.n_control <= config.max_posterior_points]
-    posterior_lattice = small_lattices[-1] if small_lattices else lattice_history[0]
-    if posterior_lattice is lattice:
-        posterior_coefficients = coefficients.copy()
-    else:
-        posterior_basis = posterior_lattice.basis(source)
-        gram = (posterior_basis.T @ posterior_basis).toarray() + 1e-8 * np.eye(posterior_lattice.n_control)
-        posterior_coefficients = np.linalg.solve(gram, posterior_basis.T @ (basis @ coefficients))
-    n_posterior = posterior_lattice.n_control
-
-    # Observed information, deflated by the design effect and projected onto the PSD cone
-    information = _observed_information(source, target, warped_source, posterior_lattice, statistics["neighbours"],
-                                        statistics["responsibilities"], sigma)
-    design_effect = (_design_effect(source, warped_source, statistics["matched_mass"], statistics["matched_sum"],
-                                    posterior_lattice.spacing)
-                     if config.deflate_information else 1.0)
-    information = information / design_effect
-    eigenvalues, eigenvectors = backend.eigh(information)
-    clipped_fraction = float(-eigenvalues[eigenvalues < 0].sum() / max(np.abs(eigenvalues).sum(), 1e-300))
-    information_psd = (eigenvectors * np.maximum(eigenvalues, 0.0)) @ eigenvectors.T
-
-    # Prior precision on the posterior lattice and the posterior covariance
-    posterior_stencils, _, _ = _bending_matrices(posterior_lattice)
-    posterior_tear_weights = (tear_weights if posterior_lattice is lattice
-                              else np.ones(posterior_stencils.shape[0]))
-    component_precision = (
-        smoothness * (posterior_stencils.T @ sp.diags(posterior_tear_weights) @ posterior_stencils).toarray()
-        + ridge * np.eye(n_posterior)
-    )
-    zeros = np.zeros((n_posterior, n_posterior))
-    joint_prior_precision = np.block([[component_precision, zeros], [zeros, component_precision]])
-    posterior_covariance = backend.inv(information_psd + joint_prior_precision)
-    posterior_covariance = 0.5 * (posterior_covariance + posterior_covariance.T)
-    stacked_mode = _stack_coefficients(posterior_coefficients)
-    if reference_coefficients is not None:
+                                   n_neighbours, return_pairs=with_posterior)
+    posterior = dict(posterior_lattice=None, posterior_coefficients=None, posterior_covariance=None, information=None,
+                     prior_gradient=None, dof=float("nan"), clipped_fraction=float("nan"), design_effect=float("nan"))
+    if with_posterior:
+        small_lattices = [candidate for candidate in lattice_history if candidate.n_control <= config.max_posterior_points]
+        posterior_lattice = small_lattices[-1] if small_lattices else lattice_history[0]
         if posterior_lattice is lattice:
-            posterior_reference = reference_coefficients
+            posterior_coefficients = coefficients.copy()
         else:
             posterior_basis = posterior_lattice.basis(source)
             gram = (posterior_basis.T @ posterior_basis).toarray() + 1e-8 * np.eye(posterior_lattice.n_control)
-            posterior_reference = np.linalg.solve(
-                gram, posterior_basis.T @ (lattice.basis(source) @ reference_coefficients)
-            )
-        mode_offset = stacked_mode - _stack_coefficients(posterior_reference)
-    else:
-        mode_offset = stacked_mode
+            posterior_coefficients = np.linalg.solve(gram, posterior_basis.T @ (basis @ coefficients))
+        n_posterior = posterior_lattice.n_control
+
+        # Observed information, deflated by the design effect and projected onto the PSD cone
+        information = _observed_information(source, target, warped_source, posterior_lattice, statistics["neighbours"],
+                                            statistics["responsibilities"], sigma)
+        design_effect = (_design_effect(source, warped_source, statistics["matched_mass"], statistics["matched_sum"],
+                                        posterior_lattice.spacing)
+                         if config.deflate_information else 1.0)
+        information = information / design_effect
+        eigenvalues, eigenvectors = backend.eigh(information)
+        clipped_fraction = float(-eigenvalues[eigenvalues < 0].sum() / max(np.abs(eigenvalues).sum(), 1e-300))
+        information_psd = (eigenvectors * np.maximum(eigenvalues, 0.0)) @ eigenvectors.T
+
+        # Prior precision on the posterior lattice and the posterior covariance
+        posterior_stencils, _, _ = _bending_matrices(posterior_lattice)
+        posterior_tear_weights = (tear_weights if posterior_lattice is lattice
+                                  else np.ones(posterior_stencils.shape[0]))
+        component_precision = (
+            smoothness * (posterior_stencils.T @ sp.diags(posterior_tear_weights) @ posterior_stencils).toarray()
+            + ridge * np.eye(n_posterior)
+        )
+        zeros = np.zeros((n_posterior, n_posterior))
+        joint_prior_precision = np.block([[component_precision, zeros], [zeros, component_precision]])
+        posterior_covariance = backend.inv(information_psd + joint_prior_precision)
+        posterior_covariance = 0.5 * (posterior_covariance + posterior_covariance.T)
+        stacked_mode = _stack_coefficients(posterior_coefficients)
+        if reference_coefficients is not None:
+            if posterior_lattice is lattice:
+                posterior_reference = reference_coefficients
+            else:
+                posterior_basis = posterior_lattice.basis(source)
+                gram = (posterior_basis.T @ posterior_basis).toarray() + 1e-8 * np.eye(posterior_lattice.n_control)
+                posterior_reference = np.linalg.solve(
+                    gram, posterior_basis.T @ (lattice.basis(source) @ reference_coefficients)
+                )
+            mode_offset = stacked_mode - _stack_coefficients(posterior_reference)
+        else:
+            mode_offset = stacked_mode
+        posterior = dict(
+            posterior_lattice=posterior_lattice,
+            posterior_coefficients=posterior_coefficients,
+            posterior_covariance=posterior_covariance,
+            information=information_psd,
+            prior_gradient=joint_prior_precision @ mode_offset,
+            dof=float(np.trace(information_psd @ posterior_covariance)),
+            clipped_fraction=clipped_fraction,
+            design_effect=design_effect,
+        )
 
     total_matched = statistics["matched_mass"].sum()
     result = NonRigidAlignment(
         lattice=lattice,
         coefficients=coefficients,
-        posterior_lattice=posterior_lattice,
-        posterior_coefficients=posterior_coefficients,
-        posterior_covariance=posterior_covariance,
-        information=information_psd,
-        prior_gradient=joint_prior_precision @ mode_offset,
-        dof=float(np.trace(information_psd @ posterior_covariance)),
+        **posterior,
         kernel_variance=float(kernel_variance),
         outlier_weight=outlier_weight,
         label_noise=label_noise,
@@ -456,10 +468,8 @@ def align_non_rigid(
         support=statistics["matched_mass"] / max(total_matched / max(in_overlap[0].sum(), 1), 1e-12),
         source_in_overlap=in_overlap[0],
         target_in_overlap=in_overlap[1],
-        cell_displacement_sd=np.zeros(n_source),        # set below from the posterior
+        cell_displacement_sd=np.full(n_source, np.nan),  # set below from the posterior
         score=statistics["gain"],
-        clipped_fraction=clipped_fraction,
-        design_effect=design_effect,
         point_accepted=bool(accepted),
         affine_parameters=affine_parameters,
 
@@ -467,10 +477,13 @@ def align_non_rigid(
         point_history=point_history,
     )
 
-    result.cell_displacement_sd = result.displacement_sd(source)
+    if with_posterior:
+        result.cell_displacement_sd = result.displacement_sd(source)
     start = source if transform is None else source @ np.asarray(transform[0], float).T + np.asarray(transform[1], float)
     result.checks, result.failures = _check(start, result.transform(), target, source_level_posteriors, target_level_posteriors,
                                             extent, spacings)
+    learned = bool(point_history) and config.learn_smoothness and result.point_accepted
+    result.checks["flexibility"] = float(np.sqrt(initial_smoothness / smoothness)) if learned else float("nan")
     _warn(result.failures)
     backend.clear_cache()
     return result
@@ -546,6 +559,7 @@ def _select_deformation_scale(
     random cells when ``auto_holdout_block`` is None) is held out, every candidate is fitted on the rest and scored
     by the mean log-likelihood gain of the held-out cells; the best candidate is refitted on all cells.
     """
+    start = time.perf_counter()
     target = np.asarray(target_coords, float)
     rng = np.random.default_rng(config.auto_seed)
 
@@ -569,7 +583,7 @@ def _select_deformation_scale(
         hierarchy = [np.eye(source_posteriors.shape[1])]
     scores = {}
     for scale in tqdm(config.auto_deformation_scale, desc="Selecting the deformation scale", disable=not verbose):
-        candidate_config = replace(config, deformation_scale=float(scale), auto_deformation_scale=None)
+        candidate_config = replace(config, deformation_scale=float(scale), auto_deformation_scale=None, max_posterior_points=0)
         with _without_warnings():
             result = align_non_rigid(source_coords, target[~held_out], source_posteriors,
                                      target_posteriors[~held_out] if has_domains else None, domain_frequencies,
@@ -591,11 +605,13 @@ def _select_deformation_scale(
                                 overlap_area, 16)
         scores[float(scale)] = float(statistics["gain"])
 
+    seconds = time.perf_counter() - start
+
     # Refit with the best candidate on all cells
     best_scale = max(scores, key=scores.get)
     best_config = replace(config, deformation_scale=best_scale, auto_deformation_scale=None)
     result = align_non_rigid(source_coords, target_coords, source_posteriors, target_posteriors, domain_frequencies,
                              memberships, best_config, lattice=lattice, extent=extent, spacing=spacing,
                              transform=transform, callback=callback, backend=backend, verbose=verbose)
-    result.selection = dict(parameter="deformation_scale", scores=scores, chosen=best_scale)
+    result.selection = dict(parameter="deformation_scale", scores=scores, chosen=best_scale, seconds=seconds)
     return result
