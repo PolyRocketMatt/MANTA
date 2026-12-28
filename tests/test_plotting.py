@@ -51,6 +51,7 @@ HISTORY = [dict(iteration=i, artefact_precision=30.0 + i, artefact_ridge=1.0, an
 
 # one call per plotting function; test_every_function_has_a_case fails if a function is missing
 CASES = {
+    "plot_slices": lambda d: dict(slices=[*d["slices"], d["mapped"]], ncols=2),
     "plot_overlay": lambda d: dict(source=d["mapped"], target=d["target"]),
     "plot_pairwise": lambda d: dict(source=d["result"].source_coords, target=d["target"], result=d["result"]),
     "plot_alignment_steps": lambda d: dict(steps={"input": d["slices"][0].coords, "final": d["mapped"]}, target=d["target"], region=(-500, 500, -500, 500)),
@@ -205,6 +206,40 @@ def test_overlay_mixes_both_sections(pair):
     traces = mp.plot_overlay(pair["mapped"], pair["target"], backend="plotly").data
     order = [t.name for t in traces if t.name in ("source", "target")]
     assert order[:4] == ["source", "target", "source", "target"]
+
+
+def test_slices_get_one_panel_and_colour_each(pair):
+    """Three slices at distant positions: one colour per panel, the names as titles, and the same scale everywhere."""
+    first, second = pair["slices"]
+    slices = [first, second.coords + [9000.0, -4000.0], 0.5 * second.coords]
+    rows = mp.plot_slices.panel(slices, ncols=2)
+    assert [[panel.title for panel in row] for row in rows] == [["s0", "slice 2"], ["slice 3"]]
+    axes = mp.plot_slices(slices, ncols=2)
+    colors = [{matplotlib.colors.to_hex(c) for c in ax.collections[0].get_facecolors()} for ax in axes]
+    assert colors == [{"#1f77b4"}, {"#ff7f0e"}, {"#279e68"}]                             # blue, orange and green of scanpy
+    for ax, coords in zip(axes, [first.coords, *slices[1:]]):
+        assert len(ax.collections[0].get_offsets()) == len(coords)
+        for limits, values in ((ax.get_xlim(), coords[:, 0]), (ax.get_ylim(), coords[:, 1])):
+            assert limits[0] < values.min() and values.max() < limits[1]
+        np.testing.assert_allclose([np.ptp(ax.get_xlim()), np.ptp(ax.get_ylim())], [np.ptp(axes[0].get_xlim()), np.ptp(axes[0].get_ylim())])
+
+
+def test_slice_colors_are_those_of_scanpy():
+    from manta.plotting._theme import slice_colors
+    for n in (1, 11, 20, 21, 28, 29, 102):
+        assert len(set(slice_colors(n))) == n
+    assert slice_colors(103)[-1] == slice_colors(102)[0]
+    palettes = pytest.importorskip("scanpy.plotting.palettes")
+    for n, palette in ((20, palettes.default_20), (28, palettes.default_28), (102, palettes.default_102)):
+        assert slice_colors(n) == [matplotlib.colors.to_hex(color) for color in palette]
+
+
+@pytest.mark.parametrize("arguments, message", [(dict(slices=[]), "no slices"), (dict(slices=np.zeros((5, 2))), "Slice or an"),
+                                                (dict(slices=[np.zeros((0, 2))]), "at least one cell"),
+                                                (dict(slices=[np.eye(2)], names=["a", "b"]), "2 names for 1 slices")])
+def test_wrong_slices_are_rejected(arguments, message):
+    with pytest.raises(ValueError, match=message):
+        mp.plot_slices(**arguments)
 
 
 @pytest.mark.parametrize("values, vmin, vmax, extend", [([0, 1, 2], 0, 2, "neither"), ([0, 1, 3], 0, 2, "max"), ([-1, 1, 2], 0, 2, "min"), ([-1, 5], 0, 2, "both")])

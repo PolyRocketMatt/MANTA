@@ -18,7 +18,7 @@ from ._figure import DOUBLE, SINGLE, Figure, compose, label_panels, panel_grid, 
 from ._compute import correspondences, density_level, rigid_trace
 from .backends import available_plot_backends, get_plot_backend, set_plot_backend
 
-from .alignment import plot_alignment_steps, plot_density_overlay, plot_error_map, plot_overlay, plot_pairwise
+from .alignment import plot_alignment_steps, plot_density_overlay, plot_error_map, plot_overlay, plot_pairwise, plot_slices
 from .diagnostics import (plot_acceptance_test, plot_calibration, plot_convergence, plot_correspondence, plot_entropy, plot_match_residuals,
                           plot_outlier_probability, plot_support, plot_tear_map)
 from .displacement import (affine_part, displacement_grid, plot_affine_split, plot_control_points, plot_deformed_grid, plot_displacement_distribution,
@@ -37,7 +37,7 @@ from .tissue import Plane, Surface, Tissue3D
 from .tissue_figures import cell_style, plot_tissue_3d, plot_tissue_sections, save_animation, sweep, turntable
 
 __all__ = [
-    "plot_overlay", "plot_pairwise", "plot_alignment_steps", "plot_density_overlay", "plot_error_map", "plot_outlier_probability", "plot_support",
+    "plot_slices", "plot_overlay", "plot_pairwise", "plot_alignment_steps", "plot_density_overlay", "plot_error_map", "plot_outlier_probability", "plot_support",
     "plot_entropy", "plot_tear_map", "plot_convergence", "plot_acceptance_test", "plot_match_residuals", "plot_correspondence",
     "plot_calibration", "plot_displacement_heatmap", "plot_displacement_quiver", "plot_jacobian", "plot_displacement_sd", "plot_control_points",
     "plot_deformed_grid", "plot_affine_split", "plot_displacement_distribution", "plot_field_levels", "plot_domains", "plot_domain_posterior",

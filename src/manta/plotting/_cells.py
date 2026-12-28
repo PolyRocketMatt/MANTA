@@ -64,6 +64,13 @@ def common_limits(*coords, room: float = 0.09) -> tuple[Axis, Axis]:
     return Axis(limits=(low[0] - pad[0], high[0] + pad[0])), Axis(limits=(low[1] - pad[1] - room * (high[1] - low[1]), high[1] + pad[1]))
 
 
+def equal_windows(coords_per_slice) -> list[tuple[Axis, Axis]]:
+    """Axes of one panel per point set, each centred on its points and all of the same size, so that the panels have one scale."""
+    limits = np.array([[axis.limits for axis in common_limits(coords)] for coords in coords_per_slice])         # (slice, x or y, low or high)
+    centers, half = limits.mean(2), np.ptp(limits, axis=2).max(0) / 2
+    return [(Axis(limits=(x - half[0], x + half[0])), Axis(limits=(y - half[1], y + half[1]))) for x, y in centers]
+
+
 def in_box(coords, box) -> np.ndarray:
     """Cells inside ``box`` = (x0, x1, y0, y1)."""
     coords = np.asarray(coords, float)

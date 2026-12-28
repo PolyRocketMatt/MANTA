@@ -1,20 +1,61 @@
-"""Positions of two sections before and after registration."""
+"""Positions of single slices, and of two sections before and after registration."""
 from __future__ import annotations
 
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 
 from ..core.graph import median_spacing
 from ..core.mesh import Mesh
+from ..data import Slice
 from ..registration._common import _occupied_area
-from ._cells import box_outline, cell_diameter, cell_points, common_limits, in_box, subsample, value_map
+from ._cells import box_outline, cell_diameter, cell_points, common_limits, equal_windows, in_box, subsample, value_map
 from ._figure import plot_function
 from ._marks import RGB, ColorScale, Line, MixedPoints, Panel
-from ._theme import get_theme
+from ._theme import get_theme, slice_colors
 
 
-__all__ = ["plot_overlay", "plot_pairwise", "plot_alignment_steps", "plot_density_overlay", "plot_error_map"]
+__all__ = ["plot_slices", "plot_overlay", "plot_pairwise", "plot_alignment_steps", "plot_density_overlay", "plot_error_map"]
+
+
+@plot_function
+def plot_slices(slices: Sequence, names: Sequence[str] | None = None, ncols: int = 4, s: float | None = None,
+                max_points: int | None = None) -> list[list[Panel]]:
+    """
+    Cells of several slices, with one panel and one colour per slice.
+
+    Every panel is centred on its slice and all panels have the same scale, so sizes can be compared but positions cannot.
+    The colours are those of scanpy's default palettes, in the order of the slices.
+
+    Parameters
+    ----------
+    slices : sequence of Slice or (n_cells, 2) arrays
+        Slices to show, or the positions of their cells.
+    names : sequence of str, optional
+        Titles of the panels (default: the names of the slices, or slice 1, slice 2, ...).
+    ncols : int
+        Largest number of panels in a row.
+    s : float, optional
+        Marker area in points^2 (default: from the cell density).
+    max_points : int, optional
+        Random subset of this size per slice.
+    """
+    slices = list(slices)
+    coords = [np.asarray(item.coords if isinstance(item, Slice) else item, float) for item in slices]
+    if not coords:
+        raise ValueError("no slices to plot")
+    if any(points.ndim != 2 or points.shape[1] != 2 or not len(points) for points in coords):
+        raise ValueError("every slice must be a Slice or an (n_cells, 2) array with at least one cell")
+    if names is None:
+        names = [getattr(item, "name", "") or f"slice {k + 1}" for k, item in enumerate(slices)]
+    elif len(names) != len(coords):
+        raise ValueError(f"got {len(names)} names for {len(coords)} slices")
+    panels = []
+    for k, (points, color, (x, y)) in enumerate(zip(coords, slice_colors(len(coords)), equal_windows(coords))):
+        index = subsample(len(points), max_points)
+        cells = cell_points(points, index, s, sampled=len(index) < len(points), color=color, hover={"cell": index})
+        panels.append(Panel([cells], kind="map", title=names[k], x=x, y=y, scalebar=None if k == 0 else 0, legend=None))
+    return [panels[i:i + ncols] for i in range(0, len(panels), ncols)]
 
 
 @plot_function
