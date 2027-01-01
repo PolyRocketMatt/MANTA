@@ -68,7 +68,7 @@ def plot_stack_3d(coords_per_section, z, labels=None, n_domains: int | None = No
     keep : list of int, optional
         Only draw these domains, for example an internal structure.
     domain_model : DomainModel, optional
-        Domain colours from the merge tree.
+        Keeps the domain colours comparable between hierarchy levels, see :func:`domain_colors`.
     """
     rng, z = np.random.default_rng(seed), np.asarray(z, float)
     points, point_labels = [], []

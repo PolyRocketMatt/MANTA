@@ -43,7 +43,7 @@ def plot_domains(coords, labels, n_domains: int | None = None, title: str | None
     max_points : int, optional
         Random subset of this size.
     domain_model : DomainModel, optional
-        Colours from the merge tree: related domains get related colours, also between hierarchy levels.
+        Keeps the colours comparable between hierarchy levels: a merged domain has the colour of its largest part.
     """
     labels = np.asarray(labels)
     labels = labels.argmax(1) if labels.ndim == 2 else labels.astype(int)
@@ -77,7 +77,7 @@ def domain_legend(ax, n_domains: int, domain_names: Sequence[str] | None = None,
     loc, bbox : str, (float, float)
         Corner of the legend and its position in fractions of the axes (``loc`` and ``bbox_to_anchor`` of Matplotlib).
     domain_model : DomainModel, optional
-        Colours from the merge tree, as in :func:`plot_domains`.
+        Keeps the colours comparable between hierarchy levels, as in :func:`plot_domains`.
     **kwargs
         Passed to ``ax.legend``.
 
@@ -122,7 +122,7 @@ def plot_domain_posterior(coords, posteriors, domain: int, title: str | None = N
 @plot_function
 def plot_domain_hierarchy(domain_model, section: int, coords, max_points: int | None = None) -> list[Panel]:
     """
-    Most probable domain of one section at every level of the hierarchy; a domain keeps its colour family.
+    Most probable domain of one section at every level of the hierarchy; a merged domain has the colour of its largest part.
 
     Parameters
     ----------

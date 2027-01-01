@@ -272,15 +272,46 @@ def test_missing_values_are_shown_as_missing():
     assert sorted(len(c.get_offsets()) for c in ax.collections) == [5, 45]
 
 
-def test_domain_colors_follow_the_tree(pair):
+def test_domain_colors_are_those_of_scanpy(pair):
+    """A merged domain has the colour of its largest part, so no two domains of a level share a colour."""
+    from manta.plotting._theme import slice_colors
     model = pair["domains"]
-    colors = mp.domain_colors(6, model)
-    assert len(set(colors)) == 6
-    for level in model.levels[:-1]:                                                     # a coarse domain has the mean colour of its parts
-        rgb, coarse = np.array([matplotlib.colors.to_rgb(c) for c in colors]), mp.domain_colors(level, model, level)
+    fine = mp.domain_colors(6, model)
+    assert fine == mp.domain_colors(6) == slice_colors(6) and mp.domain_colors(22) == slice_colors(22)
+    for level in model.levels[:-1]:
+        coarse = mp.domain_colors(level, model, level)
+        assert len(set(coarse)) == level
         for k, color in enumerate(coarse):
-            weights = model.frequencies_ * model.membership(level)[:, k]
-            np.testing.assert_allclose(matplotlib.colors.to_rgb(color), (rgb * weights[:, None]).sum(0) / weights.sum(), atol=3e-3)
+            parts = np.flatnonzero(model.membership(level)[:, k])
+            assert color == fine[parts[model.frequencies_[parts].argmax()]]
+
+
+def test_spectrum_gives_the_colours_of_the_theme():
+    assert mp.SPECTRUM == dict(blue="#2176c9", magenta="#b52f87", green="#0d7b3f", orange="#ea782a", violet="#5a31a1", cyan="#37aac1", red="#cc3525", gold="#d3b431")
+    assert mp.Theme().categories == tuple(mp.SPECTRUM.values())[:4]
+
+
+def test_gradients_join_every_colour_to_one_grey():
+    maps, low = matplotlib.colormaps, matplotlib.colors.to_hex(matplotlib.colormaps["manta_blue"](0.0))
+    for hue, color in mp.SPECTRUM.items():
+        steps = mp.shades(hue, 5)
+        assert steps[0] == color and len(set(steps)) == 5 and low not in steps
+        assert [matplotlib.colors.to_hex(maps[f"manta_{hue}"](x)) for x in (0.0, 1.0)] == [low, color]
+    assert np.ptp(matplotlib.colors.to_rgb(low)) < 0.02                                 # a grey
+    assert matplotlib.colors.to_hex(maps["manta_spectrum"](0.0)) == mp.SPECTRUM["violet"]
+    with pytest.raises(ValueError, match="unknown colour 'pink'"):
+        mp.shades("pink", 3)
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "plotly"])
+def test_gradients_can_be_named_in_both_backends(backend):
+    coords, values = np.random.default_rng(0).uniform(0, 100, (50, 2)), np.arange(50.0)
+    drawn = mp.plot_feature(coords, values, cmap="manta_green", backend=backend)
+    if backend == "matplotlib":
+        strongest = matplotlib.colors.to_hex(drawn.collections[0].get_facecolors()[values.argmax()])
+    else:
+        strongest = drawn.layout.coloraxis.colorscale[-1][1]
+    assert strongest == mp.SPECTRUM["green"]
 
 
 # ---------------------------------------------------------------- recomputed quantities

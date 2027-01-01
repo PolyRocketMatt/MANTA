@@ -41,6 +41,9 @@ results of the existing functions do not change.**
 - `selection` and `partial_overlap` of `NonRigidAlignment` hold the run time of these tests in `seconds`.
 - `manta.plotting.plot_slices` draws several slices side by side at the same scale, with one colour per slice.
 - `plot_rigid_matches(arrows=True)` draws every match as an arrow from the source to the target.
+- `manta.plotting.SPECTRUM`, eight colours that fit together, and a gradient from each of them to one common grey. `shades("blue", 5)` gives steps
+  for lines and bars. The gradients are also Matplotlib colour maps, `"manta_blue"` to `"manta_gold"`, and `"manta_spectrum"` runs through all
+  hues. It is meant for positions in an order, such as sections, and not for magnitudes.
 - Tests of the pipeline and the report. The tests and a style check with `ruff` run on GitHub for `main`.
 
 ### Changed
@@ -48,6 +51,12 @@ results of the existing functions do not change.**
 - `PairwiseConfig(max_posterior_points=0)` leaves out the posterior, which saves time if only the positions are needed. The uncertainties are
   then NaN or `None`. Before, 0 computed the posterior on the coarsest lattice.
 - `auto_deformation_scale` compares its candidates without their posterior, which is faster. The scores are the same.
+- Figures have new colours. The theme uses blue, magenta, green and orange of the spectrum instead of navy, brick, sky and sand. Domains, and
+  categories in 3D, have the default colours of scanpy. At a coarser level of the hierarchy, a merged domain has the colour of its largest part.
+
+### Removed
+
+- `manta.plotting.PALETTES` with the palettes "clay", "coast" and "dusk"; use `SPECTRUM` and `shades`.
 
 ## [2.2.0] - Released
 

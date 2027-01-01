@@ -6,13 +6,17 @@ Every ``plot_*`` function draws at the size of a journal column and accepts ``ba
 with the same arguments: ``plot_x.panel(...)`` returns the backend-free description, which :class:`Figure` and
 :func:`compose` combine into larger figures.
 
+``SPECTRUM`` holds the colours of the figures and :func:`shades` the steps from one of them to grey. The same gradients are colour maps, for example
+``cmap="manta_blue"``, and ``"manta_spectrum"`` runs through all hues, for positions in an order such as sections. Domains have the colours of scanpy.
+
 :class:`Tissue3D` renders a stack as a density of cells, whole or cut by a :class:`Plane`; see :mod:`manta.plotting.tissue`.
 
 >>> from manta import plotting as mp
 >>> mp.plot_overlay(result.transform(), result.target_coords)
 >>> mp.Figure([mp.plot_jacobian.panel(result), mp.plot_displacement_sd.panel(result)]).save("field")   # pdf, svg, png, html
 """
-from ._theme import PALETTES, Theme, domain_colors, domain_palette, get_theme, set_theme
+from ._spectrum import SPECTRUM, shades
+from ._theme import Theme, domain_colors, domain_palette, get_theme, set_theme
 from ._marks import ColorScale, Panel
 from ._figure import DOUBLE, SINGLE, Figure, compose, label_panels, panel_grid, plot_function, save_figure, set_style
 from ._compute import correspondences, density_level, rigid_trace
@@ -49,7 +53,7 @@ __all__ = [
     "plot_rigid_residuals", "plot_rigid_summary", "plot_stack_3d", "plot_section_errors", "plot_pair_weights", "plot_trajectories",
     "plot_stack_fields", "plot_stack_traces", "plot_anatomy_precision", "plot_stack_sd", "plot_summary", "plot_tissue_3d", "plot_tissue_sections",
     "plot_jitter", "plot_jitter_3d",
-    "PALETTES", "Theme", "get_theme", "set_theme", "domain_colors", "domain_palette", "ColorScale", "Panel", "Figure", "SINGLE", "DOUBLE", "compose",
+    "SPECTRUM", "shades", "Theme", "get_theme", "set_theme", "domain_colors", "domain_palette", "ColorScale", "Panel", "Figure", "SINGLE", "DOUBLE", "compose",
     "plot_function", "panel_grid", "label_panels", "save_figure", "set_style", "correspondences", "density_level", "rigid_trace",
     "available_plot_backends", "get_plot_backend", "set_plot_backend", "displacement_grid", "affine_part", "domain_legend", "animate_stack",
     "Tissue3D", "Plane", "Surface", "cell_style", "turntable", "sweep", "save_animation",

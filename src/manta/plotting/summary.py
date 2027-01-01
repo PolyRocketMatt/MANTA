@@ -42,7 +42,7 @@ def plot_summary(result, source_coords=None, target_coords=None, source_labels=N
     backend : str or Renderer, optional
         Plotting backend (default: see :func:`set_plot_backend`).
     domain_model : DomainModel, optional
-        Domain colours from the merge tree.
+        Keeps the domain colours comparable between hierarchy levels, see :func:`domain_colors`.
 
     Returns
     -------
