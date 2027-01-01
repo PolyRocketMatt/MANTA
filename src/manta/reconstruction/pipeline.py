@@ -16,13 +16,13 @@ from ..data import Slice
 from ..domains import DomainModel
 from ..metrics.stack_metrics import correction_smoothness, loso_divergence
 from ..preprocessing import JointRepresentation, center, fit_joint_representation
-from ..registration import align_rigid, align_non_rigid
-from ..registration._checks import _warn, _without_warnings
+from ..registration import NonRigidAlignment
+from ..registration._checks import _warn
 
-from .reconcile import ReconciliationMode, _common_frame, _pair_list, align_bidirectional, reconcile_pairs
+from .reconcile import ReconciliationMode, _align_pair, _common_frame, _pair_list, align_bidirectional, reconcile_pairs
 from .stack import StackResult, assemble, chain_alignment
 
-__all__ = ["Reconstruction", "reconstruct"]
+__all__ = ["PreparedStack", "Reconstruction", "prepare_stack", "reconstruct", "register_pair", "section_pairs"]
 
 
 @dataclass
@@ -33,7 +33,7 @@ class Reconstruction:
     Attributes
     ----------
     slices : list of Slice
-        The sections, centred.
+        The sections, centred unless the stack was prepared beforehand.
     representation : JointRepresentation
         Joint expression model of all sections.
     domains : DomainModel
@@ -47,7 +47,8 @@ class Reconstruction:
     initial_lattice : Lattice
         Coarsest lattice, shared by all registrations.
     timings : dict
-        Seconds spent in the steps ``prepare``, ``pairs`` and ``assemble``, and in ``total``.
+        Seconds spent in the steps ``prepare``, ``pairs`` and ``assemble``, and in ``total``. Steps whose results were
+        given take next to no time.
     refined_posteriors : list of (n_cells, n_domains) arrays or None
         Domain posteriors smoothed on the 3D graph of the aligned stack (``refine_domains``).
     final_coords : list of (n_cells, 2) arrays or None
@@ -181,12 +182,34 @@ class Reconstruction:
         return rows
 
 
-def prepare(
+@dataclass
+class PreparedStack:
+    """
+    What all registrations of a stack share: the output of :func:`manta.prepare_stack`.
+
+    It can be pickled, so that the section pairs can be registered in separate processes or jobs.
+
+    Attributes
+    ----------
+    representation : JointRepresentation
+        Joint expression model of all sections.
+    embeddings : list of (n_cells, n_features) arrays
+        Joint embedding of the cells of every section: PCA, then NMF components.
+    domains : DomainModel
+        Shared domain model.
+    """
+
+    representation: JointRepresentation
+    embeddings: list
+    domains: DomainModel
+
+
+def prepare_stack(
     slices: list[Slice],
-    representation_config: RepresentationConfig,
-    domain_config: DomainConfig,
+    representation_config: RepresentationConfig | None = None,
+    domain_config: DomainConfig | None = None,
     verbose: bool = True
-) -> tuple:
+) -> PreparedStack:
     """
     Centre the slices in place and fit the joint representation and the shared domains.
 
@@ -194,24 +217,130 @@ def prepare(
     ----------
     slices : list of Slice
         Sections ordered by z. Their ``coords`` are replaced by centred ones.
-    representation_config : RepresentationConfig
+    representation_config : RepresentationConfig, optional
         Configuration of the joint representation.
-    domain_config : DomainConfig
+    domain_config : DomainConfig, optional
         Configuration of the domain model.
     verbose : bool
         Show progress.
 
     Returns
     -------
-    representation : JointRepresentation
-    embeddings : list
-        The PCA and the NMF embedding of every section.
-    domains : DomainModel
+    PreparedStack
     """
     center(slices, verbose=verbose)
-    representation, embeddings = fit_joint_representation(slices, **(config_to_dict(representation_config)), verbose=verbose)
-    domains = DomainModel(**(config_to_dict(domain_config))).fit(slices, embeddings, verbose=verbose)
-    return representation, embeddings, domains
+    representation, embeddings = fit_joint_representation(
+        slices, **config_to_dict(representation_config or RepresentationConfig()), verbose=verbose)
+    domains = DomainModel(**config_to_dict(domain_config or DomainConfig())).fit(slices, embeddings, verbose=verbose)
+    return PreparedStack(representation, [np.concatenate(embedding, axis=1) for embedding in embeddings], domains)
+
+
+def section_pairs(n_sections: int, skip: int = 1, bidirectional: bool = False) -> list[tuple[int, int]]:
+    """
+    The (source, target) pairs that :func:`manta.reconstruct` registers.
+
+    Parameters
+    ----------
+    n_sections : int
+        Number of sections.
+    skip : int
+        Number of sections that a pair may skip.
+    bidirectional : bool
+        Also list every pair in the opposite direction, after all forward pairs.
+
+    Returns
+    -------
+    list of (int, int)
+    """
+    pairs = _pair_list(n_sections, skip, "forward")
+    return pairs + _pair_list(n_sections, skip, "backward") if bidirectional else pairs
+
+
+def register_pair(
+    slices: list[Slice],
+    prepared: PreparedStack,
+    source: int,
+    target: int,
+    pair_config: PairwiseConfig | None = None,
+    backend: Backend | str | None = None,
+) -> NonRigidAlignment:
+    """
+    Register one section pair of a stack, exactly as :func:`manta.reconstruct` does.
+
+    The calls for different pairs do not depend on each other, so they can run in separate processes or jobs. The results
+    are passed to :func:`manta.reconstruct` as ``pairs``.
+
+    Parameters
+    ----------
+    slices : list of Slice
+        All sections of the stack, because their common extent defines the lattice. They need the same ``coords`` for
+        every pair and for the reconstruction.
+    prepared : PreparedStack
+        Output of :func:`manta.prepare_stack` for these sections.
+    source, target : int
+        Indices of the sections, see :func:`manta.section_pairs`.
+    pair_config : PairwiseConfig, optional
+        Configuration of the registration.
+    backend : Backend or str, optional
+        Compute backend (default: the global backend).
+
+    Returns
+    -------
+    NonRigidAlignment
+        Relative to a rigid alignment of the pair, which is not part of the result.
+
+    Warns
+    -----
+    AlignmentWarning
+        If the registration shows signs of a failure.
+    """
+    pair_config = pair_config or PairwiseConfig()
+    _check_prepared(slices, prepared)
+    coords = [s.coords for s in slices]
+    lattice, extent = _common_frame(coords, pair_config)
+    result = _align_pair(coords, prepared.embeddings, *_domain_arguments(prepared.domains, len(slices)), source, target,
+                         pair_config, lattice, extent, _stack_spacing(coords), backend)
+    _warn(result.failures, f" of section {source} to section {target}")
+    return result
+
+
+def _stack_spacing(coords: list) -> float:
+    """Median over the sections of their cell spacing."""
+    return float(np.median([median_spacing(section_coords) for section_coords in coords]))
+
+
+def _domain_arguments(domains: DomainModel, n_sections: int) -> tuple:
+    """Posteriors of all sections, pooled domain frequencies and merge matrices, as the registrations take them."""
+    return ([domains.posteriors(k) for k in range(n_sections)], domains.prior(),
+            [domains.membership(level) for level in domains.levels])
+
+
+def _check_prepared(slices: list[Slice], prepared: PreparedStack) -> None:
+    """Raise a ValueError if ``prepared`` belongs to other sections."""
+    prepared_cells, n_cells = [len(embedding) for embedding in prepared.embeddings], [s.n_cells for s in slices]
+    if prepared_cells != n_cells:
+        raise ValueError(f"prepared belongs to other sections: it has {prepared_cells} cells, the slices {n_cells}")
+
+
+def _check_pairs(pairs: dict, expected: list, coords: list, lattice: Lattice) -> None:
+    """Raise a ValueError unless ``pairs`` holds a registration of every expected pair, made with these positions and lattice."""
+    missing, unknown = [p for p in expected if p not in pairs], [p for p in pairs if p not in expected]
+    if missing or unknown:
+        raise ValueError(f"pairs does not fit skip and bidirectional: missing {missing}, not expected {unknown}")
+    for (source, target), result in pairs.items():
+        name = f"the registration of section {source} to section {target}"
+        if result.posterior_lattice is None:
+            raise ValueError(f"{name} has no posterior; the assembly needs one (max_posterior_points > 0)")
+        if len(result.source_coords) != len(coords[source]) or not np.array_equal(result.target_coords, coords[target]):
+            raise ValueError(f"{name} was made with other positions than those of the slices")
+        refined = lattice
+        while refined.n_control < result.posterior_lattice.n_control:
+            refined = refined.refined()
+        if refined.shape != result.posterior_lattice.shape or not (
+                np.allclose(refined.origin, result.posterior_lattice.origin) and np.isclose(refined.spacing, result.posterior_lattice.spacing)):
+            raise ValueError(f"{name} has another lattice than this stack; register all pairs with register_pair and the same pair_config")
+    if len({result.posterior_lattice.shape for result in pairs.values()}) > 1:
+        raise ValueError("the registrations have posterior lattices of different resolution; use the same pair_config for all pairs")
 
 
 def reconstruct(
@@ -231,6 +360,8 @@ def reconstruct(
     n_refine: int = 0,
     safeguard: bool = False,
     safeguard_max_smooth: float = 0.5,
+    prepared: PreparedStack | None = None,
+    pairs: dict | None = None,
 ) -> Reconstruction:
     """
     Reconstruct a stack of sections in 3D.
@@ -280,6 +411,13 @@ def reconstruct(
     safeguard_max_smooth : float
         Largest ``smooth_fraction`` of the correction that the safeguard accepts, see
         :func:`~manta.metrics.correction_smoothness`.
+    prepared : PreparedStack, optional
+        Output of :func:`manta.prepare_stack` for these slices. The representation and the domains are then not fitted
+        again, and the slices are used at the positions they have, without centring them.
+    pairs : dict, optional
+        Registrations made beforehand with :func:`register_pair`, ``{(source, target): NonRigidAlignment}`` for all
+        :func:`section_pairs` of this ``skip`` and ``bidirectional``. Needs ``prepared``. Passes added by ``n_refine``
+        still register the pairs here.
 
     Returns
     -------
@@ -288,13 +426,21 @@ def reconstruct(
     Raises
     ------
     ValueError
-        If z does not increase strictly.
+        If z does not increase strictly, or if ``prepared`` or ``pairs`` do not belong to these slices and settings.
+
+    Examples
+    --------
+    Register the pairs separately, for example one per cluster job:
+
+    >>> prepared = manta.prepare_stack(slices)
+    >>> pairs = {pair: manta.register_pair(slices, prepared, *pair) for pair in manta.section_pairs(len(slices))}
+    >>> result = manta.reconstruct(slices, prepared=prepared, pairs=pairs)
     """
     t_start = time.time()
-    representation_config = representation_config or RepresentationConfig()
-    domain_config = domain_config or DomainConfig()
     pair_config = pair_config or PairwiseConfig()
     n_sections = len(slices)
+    if pairs is not None and prepared is None:
+        raise ValueError("pairs needs prepared, the output of prepare_stack with which the pairs were registered")
 
     # Section positions
     z = np.asarray([s.z for s in slices] if z is None else z, float)
@@ -302,43 +448,41 @@ def reconstruct(
         raise ValueError("sections must be ordered with strictly increasing z (sort the slices by z first)")
 
     # Representation and shared domains
-    representation, embeddings, domains = prepare(slices, representation_config, domain_config, verbose)
+    if prepared is None:
+        prepared = prepare_stack(slices, representation_config, domain_config, verbose)
+    else:
+        _check_prepared(slices, prepared)
+    representation, embeddings, domains = prepared.representation, prepared.embeddings, prepared.domains
     t_prepared = time.time()
-    memberships = [domains.membership(level) for level in domains.levels]
-    posteriors = [domains.posteriors(k) for k in range(n_sections)]
-    spacing = float(np.median([median_spacing(s.coords) for s in slices]))
+    posteriors, domain_frequencies, memberships = _domain_arguments(domains, n_sections)
+    spacing = _stack_spacing([s.coords for s in slices])
 
-    # Concatenate PCA/NMF
-    concatenated_embeddings = [np.concatenate(embedding, axis=1) for embedding in embeddings]
-
-    def run_pairs(coords):
-        """Pairwise registrations (one or both directions) -> (constraints, registrations, lattice, extent)."""
+    def run_pairs(coords, given=None):
+        """Pairwise registrations (one or both directions), new or given -> (constraints, registrations, lattice, extent)."""
         lattice, extent = _common_frame(coords, pair_config)
+        if given is not None:
+            _check_pairs(given, section_pairs(n_sections, skip, bidirectional), coords, lattice)
         if bidirectional:
-            forward, backward = align_bidirectional(coords, concatenated_embeddings, posteriors, domains.prior(),
-                                                    memberships, skip, pair_config, backend, n_jobs, verbose)
+            if given is None:
+                forward, backward = align_bidirectional(coords, embeddings, posteriors, domain_frequencies,
+                                                        memberships, skip, pair_config, backend, n_jobs, verbose)
+            else:
+                forward = {pair: result for pair, result in given.items() if pair[0] < pair[1]}
+                backward = {pair: result for pair, result in given.items() if pair[0] > pair[1]}
             constraints = reconcile_pairs(forward, backward, reconciliation_mode)
             return constraints, dict(forward=forward, backward=backward), lattice, extent
-        pairs = {}
-        for source, target in tqdm(_pair_list(n_sections, skip, "forward"), desc="Registering pairs", disable=not verbose):
-            # Rigid alignment
-            with _without_warnings():
-                rigid_alignment = align_rigid(coords[source], coords[target], concatenated_embeddings[source],
-                                              concatenated_embeddings[target], pair_config, verbose=False)
-
-            # Non-rigid alignment
-            with _without_warnings():
-                pairs[(source, target)] = align_non_rigid(
-                    rigid_alignment.source_transformed, coords[target], posteriors[source], posteriors[target],
-                    domains.prior(), memberships, pair_config, lattice=lattice, extent=extent,  # type: ignore
-                    transform=None, spacing=spacing, backend=backend, verbose=False)
-            pairs[(source, target)].failures[:0] = rigid_alignment.failures
-            _warn(pairs[(source, target)].failures, f" of section {source} to section {target}")
-        return pairs, None, lattice, extent
+        if given is not None:
+            return {pair: given[pair] for pair in section_pairs(n_sections, skip)}, None, lattice, extent
+        registered = {}
+        for source, target in tqdm(section_pairs(n_sections, skip), desc="Registering pairs", disable=not verbose):
+            registered[(source, target)] = _align_pair(coords, embeddings, posteriors, domain_frequencies, memberships,
+                                                       source, target, pair_config, lattice, extent, spacing, backend)
+            _warn(registered[(source, target)].failures, f" of section {source} to section {target}")
+        return registered, None, lattice, extent
 
     # Align pairs
     coords = [s.coords for s in slices]
-    pairs, registrations, initial_lattice, extent = run_pairs(coords)
+    pairs, registrations, initial_lattice, extent = run_pairs(coords, pairs)
     t_pairs = time.time()
 
     # Assembly (optionally repeated in the corrected frame)

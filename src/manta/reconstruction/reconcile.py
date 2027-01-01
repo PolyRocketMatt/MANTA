@@ -93,6 +93,25 @@ def _pair_list(n_sections: int, skip: int, direction: str) -> list[tuple[int, in
     return pairs
 
 
+def _align_pair(coords: list, embeddings: list, posteriors: list | None, domain_frequencies, memberships, source: int, target: int,
+                config: PairwiseConfig, lattice: Lattice, extent: float, spacing: float, backend: Backend | str | None):
+    """
+    Rigid and then non-rigid registration of one section pair of a stack, in the frame shared by all pairs.
+
+    Warnings are left to the caller; the messages of both steps are in ``failures`` of the returned
+    :class:`~manta.NonRigidAlignment`. The rigid transform is not part of the result.
+    """
+    with _without_warnings():
+        rigid_alignment = align_rigid(coords[source], coords[target], embeddings[source], embeddings[target], config, verbose=False)
+        result = align_non_rigid(rigid_alignment.source_transformed, coords[target],
+                                 posteriors[source] if posteriors is not None else None,
+                                 posteriors[target] if posteriors is not None else None,
+                                 domain_frequencies, memberships, config, lattice=lattice, extent=extent,  # type: ignore
+                                 transform=None, spacing=spacing, backend=backend, verbose=False)
+    result.failures[:0] = rigid_alignment.failures
+    return result
+
+
 def align_bidirectional(
     coords: list[np.ndarray],
     embeddings: list[np.ndarray],
@@ -148,25 +167,9 @@ def align_bidirectional(
     jobs = _pair_list(n_sections, skip, "forward") + _pair_list(n_sections, skip, "backward")
 
     def run(pair):
-        source, target = pair
-
-        source_embedding = embeddings[source]
-        target_embedding = embeddings[target]
-
-        source_posteriors = posteriors[source] if posteriors is not None else None
-        target_posteriors = posteriors[target] if posteriors is not None else None
-
-        # Rigid alignment
-        with _without_warnings():
-            rigid_alignment = align_rigid(coords[source], coords[target], source_embedding, target_embedding, config, verbose=False)
-
-        # Non-rigid alignment
-        with _without_warnings():
-            result = align_non_rigid(rigid_alignment.source_transformed, coords[target], source_posteriors, target_posteriors,
-                                     domain_frequencies, memberships, config, lattice=lattice, extent=extent,  # type: ignore
-                                     transform=None, spacing=spacing, backend=backend, verbose=False)
-        result.failures[:0] = rigid_alignment.failures
-        return pair, result     # parallel results arrive in the order of completion
+        # Parallel results arrive in the order of completion
+        return pair, _align_pair(coords, embeddings, posteriors, domain_frequencies, memberships, *pair, config, lattice, extent,
+                                 spacing, backend)
 
     if n_jobs == 1:
         results = dict(run(pair) for pair in tqdm(jobs, desc="Registering pairs (both directions)", disable=not verbose))

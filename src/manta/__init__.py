@@ -13,7 +13,7 @@ from .data import Slice
 from .domains import DomainModel
 from .metrics.truth import registration_error
 from .preprocessing import JointRepresentation, center, fit_joint_representation
-from .reconstruction.pipeline import Reconstruction, reconstruct
+from .reconstruction.pipeline import PreparedStack, Reconstruction, prepare_stack, reconstruct, register_pair, section_pairs
 from .registration import AlignmentWarning, NonRigidAlignment, RigidAlignment, align_non_rigid, align_rigid
 from .utils import set_seed
 
@@ -34,6 +34,10 @@ __all__ = [
     "RigidAlignment",
     "NonRigidAlignment",
     "AlignmentWarning",
+    "prepare_stack",
+    "PreparedStack",
+    "section_pairs",
+    "register_pair",
     "reconstruct",
     "Reconstruction",
     "registration_error",

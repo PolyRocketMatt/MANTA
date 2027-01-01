@@ -1,4 +1,7 @@
 """Registrations in both directions and the reconstruction of a stack."""
+import pickle
+from dataclasses import replace
+
 import numpy as np
 import pytest
 import scipy.sparse as sp
@@ -87,3 +90,74 @@ def test_progress_is_shown_by_default(fast_config, capfd):
     out, err = capfd.readouterr()
     assert "Registering pairs" in err and "Rigid alignment" not in err and "image likelihood" not in err
     assert "{" not in out
+
+
+# ---------------------------------------------------------------- registrations made beforehand
+SMALL = dict(representation_config=manta.RepresentationConfig(n_pcs=5, n_nmf=4),
+             domain_config=manta.DomainConfig(n_domains=6, levels=(2, 3), n_features=8))
+SMALL_STACK = manta.StackConfig(n_iter=2, n_samples=3)
+
+
+@pytest.fixture(scope="module")
+def registered(fast_config):
+    """A prepared stack and its registrations in both directions, sent through pickle as between jobs."""
+    slices = make_slices([500, 420, 460])
+    prepared = manta.prepare_stack(slices, **SMALL, verbose=False)
+    pairs = {pair: manta.register_pair(slices, prepared, *pair, fast_config()) for pair in manta.section_pairs(3, bidirectional=True)}
+    return pickle.loads(pickle.dumps((slices, prepared, pairs)))
+
+
+def forward_only(pairs):
+    return {pair: result for pair, result in pairs.items() if pair[0] < pair[1]}
+
+
+@pytest.mark.parametrize("bidirectional", [False, True])
+def test_pairs_registered_separately_give_the_same_reconstruction(registered, bidirectional, fast_config, monkeypatch):
+    slices, prepared, pairs = registered
+    together = manta.reconstruct(make_slices([500, 420, 460]), **SMALL, pair_config=fast_config(), stack_config=SMALL_STACK,
+                                 bidirectional=bidirectional, verbose=False)
+
+    def refuse(*_, **__):
+        raise AssertionError("a given registration was computed again")
+
+    monkeypatch.setattr(manta.reconstruction.reconcile, "align_rigid", refuse)
+    given = dict(reversed((pairs if bidirectional else forward_only(pairs)).items()))      # jobs end in any order
+    separate = manta.reconstruct(slices, pair_config=fast_config(), stack_config=SMALL_STACK, bidirectional=bidirectional,
+                                 prepared=prepared, pairs=given, verbose=False)
+    assert list(separate.pairs) == list(together.pairs) == manta.section_pairs(3)
+    np.testing.assert_allclose(separate.all_xyz(), together.all_xyz(), atol=1e-6)
+    assert np.abs(separate.aligned(1) - slices[1].coords).max() > 1.0
+
+
+def test_prepared_sections_keep_their_positions(registered, fast_config):
+    """A placement made after the preparation is not undone by centring."""
+    slices, prepared, _ = registered
+    moved = [replace(s, coords=s.coords + [70.0 * k, 0.0]) for k, s in enumerate(slices)]
+    before = [s.coords.copy() for s in moved]
+    manta.reconstruct(moved, skip=0, pair_config=fast_config(point_max_iter=1), stack_config=SMALL_STACK, prepared=prepared, verbose=False)
+    for section, coords in zip(moved, before):
+        np.testing.assert_array_equal(section.coords, coords)
+
+
+def test_pairs_that_do_not_belong_to_the_stack_are_refused(registered, fast_config):
+    slices, prepared, pairs = registered
+    forward = forward_only(pairs)
+
+    def run(slices=slices, prepared=prepared, pairs=forward, **options):
+        return manta.reconstruct(slices, pair_config=options.pop("pair_config", fast_config()), stack_config=SMALL_STACK, prepared=prepared, pairs=pairs,
+                                 verbose=False, **options)
+
+    with pytest.raises(ValueError, match="needs prepared"):
+        run(prepared=None)
+    with pytest.raises(ValueError, match=r"missing \[\(1, 2\)\]"):
+        run(pairs={pair: result for pair, result in forward.items() if pair != (1, 2)})
+    with pytest.raises(ValueError, match=r"not expected \[\(0, 2\)\]"):
+        run(skip=0)
+    with pytest.raises(ValueError, match="other positions"):
+        run(slices=[replace(s, coords=s.coords + 5.0) for s in slices])
+    with pytest.raises(ValueError, match="another lattice"):
+        run(pair_config=fast_config(lattice_start=0.4))
+    with pytest.raises(ValueError, match="no posterior"):
+        run(pairs=forward | {(0, 1): replace(forward[(0, 1)], posterior_lattice=None)})
+    with pytest.raises(ValueError, match="other sections"):
+        run(slices=slices[:2], pairs=None)

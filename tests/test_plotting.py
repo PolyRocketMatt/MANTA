@@ -49,6 +49,12 @@ def pair():
 HISTORY = [dict(iteration=i, artefact_precision=30.0 + i, artefact_ridge=1.0, anatomy_precision_mean=2.0 + i, pair_weight_min=0.2, pair_weight_mean=0.9)
            for i in range(4)]
 
+def jittered(d, shift=150.0):
+    """Six copies of a section, the third one displaced, and their jitter."""
+    coords = [d["target"] + [shift * (k == 2), 0.0] for k in range(6)]
+    return coords, manta.metrics.surface_jitter(coords, 100.0 * np.arange(6), threshold=20.0)
+
+
 # one call per plotting function; test_every_function_has_a_case fails if a function is missing
 CASES = {
     "plot_slices": lambda d: dict(slices=[*d["slices"], d["mapped"]], ncols=2),
@@ -117,6 +123,9 @@ CASES = {
     "plot_anatomy_precision": lambda d: dict(lattice=d["result"].lattice, anatomy_precision=np.linspace(1, 100, d["result"].lattice.n_control),
                                              coords=d["target"]),
     "plot_stack_sd": lambda d: dict(coords=d["target"], sd=np.abs(d["target"][:, 1])),
+    "plot_jitter": lambda d: dict(jitter={"before": jittered(d)[1], "after": jittered(d, 0.0)[1]}, section_names=range(71, 77)),
+    "plot_jitter_3d": lambda d: dict(tissue=mp.Tissue3D.from_sections(jittered(d)[0], 100.0 * np.arange(6)), jitter=jittered(d)[1],
+                                     coords_per_section=jittered(d)[0], pixels=160),
 }
 
 

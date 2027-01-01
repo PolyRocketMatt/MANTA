@@ -157,7 +157,7 @@ def test_an_uncertain_pose_is_reported(pair, fast_config):
 @pytest.mark.parametrize("bidirectional", [False, True])
 def test_stacks_report_an_uncertain_rigid_pose(fast_config, monkeypatch, bidirectional):
     """The rigid step of a stack is hidden, so its messages belong to the registration of the pair."""
-    module = manta.reconstruction.reconcile if bidirectional else manta.reconstruction.pipeline
+    module = manta.reconstruction.reconcile
     align = module.align_rigid
 
     def uncertain(*arguments, **options):

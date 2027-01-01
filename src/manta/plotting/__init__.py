@@ -27,6 +27,7 @@ from .domains import (domain_legend, plot_domain_confidence, plot_domain_hierarc
                       plot_domain_tree, plot_domains, plot_potts_effect)
 from .embedding import plot_embedding_components, plot_explained_variance, plot_feature, plot_gene_loadings, plot_section_mixing
 from .image import plot_density_levels, plot_robust_weights, plot_schedule
+from .jitter import plot_jitter, plot_jitter_3d
 from .parameters import plot_config, plot_learned_parameters, plot_sweep
 from .posterior import plot_information_spectrum, plot_posterior_correlation, plot_posterior_samples, plot_prior_samples
 from .rigid import plot_rigid_matches, plot_rigid_poses, plot_rigid_residuals, plot_rigid_summary
@@ -47,6 +48,7 @@ __all__ = [
     "plot_posterior_correlation", "plot_posterior_samples", "plot_prior_samples", "plot_rigid_matches", "plot_rigid_poses",
     "plot_rigid_residuals", "plot_rigid_summary", "plot_stack_3d", "plot_section_errors", "plot_pair_weights", "plot_trajectories",
     "plot_stack_fields", "plot_stack_traces", "plot_anatomy_precision", "plot_stack_sd", "plot_summary", "plot_tissue_3d", "plot_tissue_sections",
+    "plot_jitter", "plot_jitter_3d",
     "PALETTES", "Theme", "get_theme", "set_theme", "domain_colors", "domain_palette", "ColorScale", "Panel", "Figure", "SINGLE", "DOUBLE", "compose",
     "plot_function", "panel_grid", "label_panels", "save_figure", "set_style", "correspondences", "density_level", "rigid_trace",
     "available_plot_backends", "get_plot_backend", "set_plot_backend", "displacement_grid", "affine_part", "domain_legend", "animate_stack",
